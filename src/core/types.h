@@ -27,7 +27,7 @@ enum class Ev : uint8_t {
   // power
   BatteryLow, BatteryCritical, ChargerConnected, ChargerRemoved,
   // connectivity
-  HidConnected, HidDisconnected, WifiUp, WifiDown, TimeSynced,
+  WifiUp, WifiDown, TimeSynced,
   // misc
   Tick1s,
   _Count
@@ -166,18 +166,6 @@ enum class Sound : uint8_t {
 const char* soundName(Sound s);     // "scream" → used for /sounds/scream.wav and the web panel
 Sound soundFromName(const char* n);
 
-// ------------------------------------------------------------ comms
-enum class HidAction : uint8_t {
-  None = 0,
-  CapsLockToggle,
-  ScrollLockToggle,
-  VolumeDown,
-  VolumeUp,
-  MuteToggle,
-  MouseJiggle,      // 2 px and back
-  _Count
-};
-
 // ------------------------------------------------------------ brain state
 enum class State : uint8_t {
   Boot = 0,
@@ -221,8 +209,6 @@ struct Settings {
   bool     soundEnabled = true;
   float    volume = 0.6f;           // 0..1 speaker
   bool     wheelsEnabled = true;    // false = no chassis, skip driving pranks
-  bool     hidEnabled = false;      // BLE keyboard pranks (owner must pair first)
-  bool     telegramEnabled = false;
   bool     filmMode = false;        // no cooldowns, no honeymoon, no quiet hours
   uint16_t honeymoonMin = 15;       // nice for this long after boot
   uint16_t sleepAfterMin = 20;      // owner absent → sleep
@@ -233,8 +219,6 @@ struct Settings {
   char     hostname[32]  = "troll";
   char     wifiSsid[33]  = "";
   char     wifiPass[65]  = "";
-  char     tgToken[64]   = "";
-  char     tgChatId[24]  = "";
 };
 
 // ------------------------------------------------------------ fused sensor snapshot (100 Hz)
@@ -288,7 +272,7 @@ struct PrankStat {
   uint16_t runs = 0;
   uint16_t reactions = 0;
   uint32_t lastRun = 0;
-  bool     available = false;     // allowed by toxicity/wheels/hid right now
+  bool     available = false;     // allowed by toxicity/wheels right now
   bool     wheels = false;        // the prank drives: refused while the wheels are switched off
 };
 

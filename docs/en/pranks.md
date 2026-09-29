@@ -2,11 +2,11 @@
 
 [Русская версия](../pranks.md)
 
-The firmware has 15 pranks. This file describes how the robot picks a prank, what it does in each one and how it reacts to the owner.
+The firmware has 13 pranks. This file describes how the robot picks a prank, what it does in each one and how it reacts to the owner.
 
 The behaviour and the numbers are taken from the code in `src/core/brain.cpp` and `src/pranks/`. The firmware has not run on hardware yet, so the times and thresholds may change after the first trials.
 
-The web panel, the captions on the screen of the robot and the Telegram messages are in Russian. This file gives their meaning in English and the text on the screen in «quotes».
+The web panel and the captions on the screen of the robot are in Russian. This file gives their meaning in English and the text on the screen in «quotes».
 
 ## Character rules
 
@@ -17,7 +17,7 @@ Every prank is written by these rules.
 3. The grudge is stored in memory and survives a restart.
 4. The time to the next prank is random, with an exponential distribution. You cannot guess the moment from past intervals.
 5. Pranks come in waves. After a driving prank the fatigue grows, and the robot rests.
-6. The robot is mean and safe. It breaks nothing and does not touch the data of the owner. It has quiet hours and a toxicity level from 0 to 3. The Bluetooth keyboard presses only keys from a short list.
+6. The robot is mean and safe. It breaks nothing and does not touch the data of the owner. It has quiet hours and a toxicity level from 0 to 3.
 7. The robot learns. After a prank it watches whether there was a reaction and changes the weight of this prank.
 
 ## Behaviour layers
@@ -33,7 +33,7 @@ One layer works at any moment. A higher layer interrupts the lower ones.
 
 When a reflex or the safety layer interrupts a prank, the prank returns the body to the starting position: motors stopped, paw retracted, screen on, neutral face.
 
-Seven pranks run in the background: `smoke_det`, `near_rhythm`, `fake_notif`, `echo`, `mimic`, `capslock`, and `dodge` while it is not driving. Such a prank waits most of the time and does not occupy the body. The robot fidgets and answers touches, a shout, the arrival of the owner and a bump, and the prank goes on. After such a reflex the face returns to neutral. The other pranks occupy the whole body.
+Six pranks run in the background: `smoke_det`, `near_rhythm`, `fake_notif`, `echo`, `mimic`, and `dodge` while it is not driving. Such a prank waits most of the time and does not occupy the body. The robot fidgets and answers touches, a shout, the arrival of the owner and a bump, and the prank goes on. After such a reflex the face returns to neutral. The other pranks occupy the whole body.
 
 ## States
 
@@ -59,8 +59,8 @@ The mood consists of four scales from 0 to 100. They are shown on the State tab.
 
 | Scale | Start | What raises it | What lowers it | What it affects |
 |---|---|---|---|---|
-| Boredom | 20 | 0.15 per second while the owner is present and does not touch the robot. 0.05 per second while the owner is away. | 30 at the start of a prank. 10 on each touch. | Shortens the wait before a prank. Raises the chance of ten pranks out of fifteen. Above 85 the face becomes sleepy. |
-| Grudge | 0 | 20 for a shake, 15 for a lift, 10 for a bump, 10 for being put down on the desk, 5 for a press of the fake button. | 0.02 per second. 2 for each pat on the head. | Raises the chance of `cat_mug`, `play_dead`, `capslock`, `telegram`, `stare`. Above 50 the robot bites on a long pat. |
+| Boredom | 20 | 0.15 per second while the owner is present and does not touch the robot. 0.05 per second while the owner is away. | 30 at the start of a prank. 10 on each touch. | Shortens the wait before a prank. Raises the chance of nine pranks out of thirteen. Above 85 the face becomes sleepy. |
+| Grudge | 0 | 20 for a shake, 15 for a lift, 10 for a bump, 10 for being put down on the desk, 5 for a press of the fake button. | 0.02 per second. 2 for each pat on the head. | Raises the chance of `cat_mug`, `play_dead`, `stare`. Above 50 the robot bites on a long pat. |
 | Boldness | 50 | 8 for a prank with a reaction. 2 for a shout of the owner. | 5 for a prank without a reaction. 3 for a shout while the robot is offended. | In version 0.1.0 it is only shown in the panel. It does not affect the choice of pranks. |
 | Fatigue | 0 | 25 after a driving prank. 10 after a noisy prank without driving. | 0.1 per second. | Lengthens the wait before a prank. Lowers the chance of driving pranks. |
 
@@ -103,8 +103,6 @@ Pranks that are blocked by something right now are removed from the list.
 |---|---|
 | Level | The toxicity level in the settings is lower than the level of the prank. |
 | Wheels | The prank needs wheels, and the wheels checkbox («Колёса») is cleared. |
-| Keyboard | The prank needs the keyboard, and it is off or not connected to a computer. |
-| Telegram | The prank needs Telegram, and it is off or there is no Wi-Fi. |
 | Owner | The prank needs the owner, and the owner is not present. The `sneak` prank needs the opposite. |
 | Quiet hours | The prank is noisy, and quiet hours are on now. |
 | Cooldown | Less than the cooldown of this prank has passed since its last run. |
@@ -169,11 +167,9 @@ The weights and run counters are stored in the memory of the robot and survive a
 | `mimic` | «Передразнивает» (mimicking) | 1 | Microphone, jaw | Yes | 30 minutes | 5.5 minutes |
 | `fake_notif` | «Уведомление» (notification) | 1 | Speaker or buzzer | Yes | 45 minutes | 10.5 minutes |
 | `sneak` | «Переехал» (moved) | 2 | Wheels, cliff sensors | No | 2 hours | 30 minutes |
-| `capslock` | «Caps Lock» | 2 | Paired keyboard | No | 1 hour | 6 minutes |
-| `telegram` | «Пишет в Telegram» (writes to Telegram) | 1 | Telegram and Wi-Fi | No | 3 hours | 5 minutes |
 | `no_off` | «Не выключается» (does not switch off) | Any | BOOT button | Yes | None | 1 minute |
 
-The firmware itself checks only the wheels, the keyboard, Telegram and the presence of the owner. It does not check for the rangefinder, the microphone or the servos before a prank. Without the needed sensor the prank starts and ends with nothing.
+The firmware itself checks only the wheels and the presence of the owner. It does not check for the rangefinder, the microphone or the servos before a prank. Without the needed sensor the prank starts and ends with nothing.
 
 In film mode the pauses inside pranks are cut to 0.5 seconds, and long waits are replaced with short ones. The short values are given in the prank descriptions.
 
@@ -308,31 +304,6 @@ The prank starts only when the owner is not present.
 
 If the owner comes back during the drive, the robot stops at once with an innocent face. In film mode the robot does not check whether the owner is present: the wait is 3 seconds, the drive is 5 seconds.
 
-### capslock
-
-The prank works through the Bluetooth keyboard. Pairing is described in [first-boot.md](first-boot.md). Grudge raises the chance.
-
-1. Innocent face.
-2. The first action happens after 1-3 seconds, the next ones with pauses of 30-150 seconds.
-3. In 5 minutes the robot does from one to three actions from the list: Caps Lock, Scroll Lock, volume down, mouse shift by 2 pixels and back.
-4. After each action the robot looks up and giggles. It does not giggle during quiet hours.
-
-The same action is not repeated twice in a row. If the computer disconnects, the prank ends. In film mode the prank lasts 8 seconds and the pauses between actions are 2 seconds.
-
-### telegram
-
-The robot sends the owner one message and holds a smug face for 2 seconds.
-
-| Mood | Which list the message comes from |
-|---|---|
-| Grudge 60 and above | The grudge list. |
-| Grudge from 30 to 60 | The grudge list with a 50 % chance. |
-| Boredom 70 and above | The boredom list. |
-| Boredom from 40 to 70 | The boredom list with a 50 % chance. |
-| Other cases | The neutral list. |
-
-Grudge is checked before boredom. 25 % of the messages contain a number: the grudge level, the boredom level or the message number. The texts are in `src/pranks/strings_ru.h`, 39 lines in total. They are in Russian.
-
 ### no_off
 
 The prank starts on a press of the fake power button and works at any toxicity level. It does not start on schedule. Each press adds 5 to the grudge.
@@ -393,7 +364,7 @@ With boredom above 85 the face becomes sleepy and the background actions stop.
 | Condition | What the robot does |
 |---|---|
 | Voltage below 3.50 V | Sleepy face, tail down, a yawn, the caption «Батарея садится» (battery is low). No pranks. Every 45-90 seconds the robot yawns and shows «Заряди меня» (charge me). |
-| Voltage below 3.35 V | A Telegram message, a yawn, the robot lies down. Deep sleep 10 seconds later. A charger connected within these 10 seconds cancels the sleep. |
+| Voltage below 3.35 V | A yawn, the robot lies down. Deep sleep 10 seconds later. A charger connected within these 10 seconds cancels the sleep. |
 | Voltage below 2.5 V | No battery is connected. No reaction to the charge. |
 | The owner is away for 20 minutes | Sleep: screen off, servos relaxed, no sound. |
 | The owner is away for 180 minutes | Deep sleep. |
@@ -406,6 +377,6 @@ The command «Уложить спать» (put to sleep) from the panel gives no
 
 Every 10 minutes the robot in deep sleep wakes by itself for a few seconds. It stays silent and does not move: it checks the battery and listens to the radar. If a person is in front of the radar, the robot boots without the chirp and without a honeymoon. If nobody is there or there is no radar, it goes back to sleep.
 
-With an empty battery the robot checks the charge once an hour. Until the battery is charged above 3.45 V, it goes back to sleep, without a sound and without a message. The Telegram message is sent once per discharge.
+With an empty battery the robot checks the charge once an hour. Until the battery is charged above 3.45 V, it goes back to sleep without a sound.
 
 Both sleep times are set on the Settings tab.

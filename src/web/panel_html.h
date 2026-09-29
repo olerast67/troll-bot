@@ -106,17 +106,6 @@ input[type=range]{width:100%}.chk{display:flex;align-items:center;gap:10px;paddi
 <div class="two"><div><label class="f">Добрый после включения, мин</label><input type="number" id="honeymoonMin" min="0" max="600"></div><div><label class="f">Спать без хозяина через, мин</label><input type="number" id="sleepAfterMin" min="1" max="1440"></div></div>
 <label class="f">Глубокий сон без хозяина через, мин (0 = никогда)</label><input type="number" id="deepSleepAfterMin" min="0" max="10080">
 </div>
-<div class="card"><h3>Клавиатура по Bluetooth</h3>
-<label class="chk"><input type="checkbox" id="hidEnabled">Разрешить проказы с клавиатурой</label>
-<p class="dim">Робот виден в списке Bluetooth как клавиатура. Он умеет только Caps Lock, Scroll Lock, громкость и сдвиг мыши на 2 пикселя.</p>
-<div class="btns"><button class="b acc" onclick="hidPair()">Разрешить сопряжение 2 мин</button><button class="b" onclick="api('/api/hid/forget',{})">Забыть сопряжения</button></div>
-</div>
-<div class="card"><h3>Telegram</h3>
-<label class="chk"><input type="checkbox" id="telegramEnabled">Писать в Telegram</label>
-<label class="f">Токен бота</label><input type="password" id="tgToken" autocomplete="off">
-<label class="f">Chat ID</label><input type="text" id="tgChatId">
-<div class="btns"><button class="b" onclick="api('/api/telegram/test',{})">Отправить тест</button><button class="b bad" onclick="forget('tgForget','Удалить токен и Chat ID из робота?')">Удалить токен</button></div>
-</div>
 <div class="card"><h3>Wi-Fi</h3>
 <label class="f">Сеть</label><input type="text" id="wifiSsid" autocomplete="off">
 <label class="f">Пароль</label><input type="password" id="wifiPass" autocomplete="off">
@@ -154,13 +143,12 @@ const GEST=['Ничего','Смотреть на хозяина','Отверн�
 const SND=['Тишина','Бип','Чирп вверх','Чирп вниз','Датчик дыма','Тревога','Тик','Мурлыканье','Пффф','Крик','Хе-хе','Злодейский смех','Фырк','Вздох','Зевок','Рык','Уведомление','Грустный тромбон','Пук','Помехи','Бла-бла','Мяу'];
 const MAN=['Ничего','Стоп','Вперёд, см','Назад, см','Поворот, °','К направлению, °','К краю','Край справа','Вдоль края','Нос над краем','Увернуться','Дрожать','Бродить, с'];
 const MANP=[2,3,4,5,12];
-const EVS=['Нет','Касание головы','Отпустили голову','Касание спины','Отпустили спину','Касание носа','Отпустили нос','Долго гладят голову','Тряска','Свободное падение','Приземлился','Перевернули','Поставили ровно','Подняли','Опустили','Толкнули','Край спереди','Край сзади','Край чист','Хлопок','Крик','Разговор','Тишина','Хозяин пришёл','Хозяин ушёл','Хозяин близко','Хозяин далеко','Хозяин наклонился','Хозяин отклонился','Предмет впереди','Предмет исчез','Кнопка выключения','Долгая кнопка','Батарея низкая','Батарея критическая','Зарядка подключена','Зарядка отключена','Клавиатура подключена','Клавиатура отключена','Wi-Fi есть','Wi-Fi пропал','Время получено','Тик'];
+const EVS=['Нет','Касание головы','Отпустили голову','Касание спины','Отпустили спину','Касание носа','Отпустили нос','Долго гладят голову','Тряска','Свободное падение','Приземлился','Перевернули','Поставили ровно','Подняли','Опустили','Толкнули','Край спереди','Край сзади','Край чист','Хлопок','Крик','Разговор','Тишина','Хозяин пришёл','Хозяин ушёл','Хозяин близко','Хозяин далеко','Хозяин наклонился','Хозяин отклонился','Предмет впереди','Предмет исчез','Кнопка выключения','Долгая кнопка','Батарея низкая','Батарея критическая','Зарядка подключена','Зарядка отключена','Wi-Fi есть','Wi-Fi пропал','Время получено','Тик'];
 const STATES={boot:'Загружается',sleep:'Спит',idle:'Ничего не делает',scheming:'Что-то замышляет',prank:'Проказничает',reflex:'Реагирует',held:'В руках',falling:'Падает',dead:'Лежит без чувств',offended:'Обиделся',lowbattery:'Садится батарея'};
 let tab='state',pranksBuilt='',toastT=0,sounds=null,settingsOk=false;
 
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('on'),2200)}
 async function api(u,b){const c=new AbortController(),tm=setTimeout(()=>c.abort(),b?8000:3000);try{const r=await fetch(u,b?{method:'POST',headers:{'Content-Type':'application/json','X-Troll':'1'},body:JSON.stringify(b),signal:c.signal}:{signal:c.signal});const j=await r.json();if(b)toast(j.msg||(j.ok?'Готово':'Ошибка'));return j}catch(e){if(b)toast('Нет связи с роботом');return null}finally{clearTimeout(tm)}}
-async function hidPair(){const r=await api('/api/hid/pair',{ms:120000});if(r&&r.ok)$('#hidEnabled').checked=true}
 async function forget(k,q){if(!confirm(q))return;const b={};b[k]=true;const r=await api('/api/settings',b);if(r&&r.ok!==false)loadSettings()}
 function cmd(id,arg,text){const b={id:id};if(arg!==undefined)b.arg=arg;if(text!==undefined)b.text=text;return api('/api/cmd',b)}
 function yn(v){return v?'да':'нет'}
@@ -189,8 +177,8 @@ const cur=s.pranks.find(p=>p.name===s.currentPrank);
 rows($('#stateRows'),[['Состояние',STATES[k]||s.state],['Сейчас',cur?cur.title:(s.currentPrank||'ничего')],['Следующая проказа',s.nextPrankInMs?'через '+mmss(s.nextPrankInMs):'не запланирована'],['Хозяин рядом',yn(s.ownerHere)],['Тихие часы',yn(s.quietHours)],['Добрый период',yn(s.honeymoon)],['Работает',mmss(s.uptimeMs)],['Память свободна',Math.round(s.heap/1024)+' КБ']]);
 const m=s.mood;[m.boredom,m.grudge,m.boldness,m.fatigue].forEach((v,i)=>{$('#m'+i).style.width=v+'%';$('#m'+i+'v').textContent=Math.round(v)});
 $('#film').checked=!!s.filmMode;
-const w=s.wifi,h=s.hid,b=s.battery;
-$('#chips').innerHTML=chip(w.up?'Wi-Fi '+w.ip:(w.ap?'Точка '+w.apSsid+' '+w.ip:'Wi-Fi нет'),w.up?'ok':(w.ap?'':'bad'))+chip(h.connected?'Клавиатура подключена':(h.pairing?'Ждёт сопряжения':(h.enabled?'Клавиатура не подключена':'Клавиатура выкл')),h.connected?'ok':'')+chip(s.time.valid?'Время '+String(s.time.hour).padStart(2,'0')+':xx':'Время неизвестно',s.time.valid?'ok':'')+chip(b.present===false?'Батареи нет':'Батарея '+b.pct+'%'+(b.charging?' зарядка':''),b.present!==false&&b.pct<20?'bad':'')+(s.filmMode?chip('Съёмка','ok'):'');
+const w=s.wifi,b=s.battery;
+$('#chips').innerHTML=chip(w.up?'Wi-Fi '+w.ip:(w.ap?'Точка '+w.apSsid+' '+w.ip:'Wi-Fi нет'),w.up?'ok':(w.ap?'':'bad'))+chip(s.time.valid?'Время '+String(s.time.hour).padStart(2,'0')+':xx':'Время неизвестно',s.time.valid?'ok':'')+chip(b.present===false?'Батареи нет':'Батарея '+b.pct+'%'+(b.charging?' зарядка':''),b.present!==false&&b.pct<20?'bad':'')+(s.filmMode?chip('Съёмка','ok'):'');
 $('#fw').textContent=s.fw;
 const key=s.pranks.map(p=>p.name).join(',');
 if(key!==pranksBuilt){pranksBuilt=key;$('#prankList').innerHTML=s.pranks.map(p=>'<div class="prank" id="p_'+p.name+'"><div class="t"><div><b>'+p.title+'</b><small class="i"></small></div><button class="b" onclick="api(\'/api/prank/run\',{name:\''+p.name+'\'})">Запустить</button></div><div class="bar"><i></i></div></div>').join('')}
@@ -209,7 +197,7 @@ $('#volv').textContent=Math.round(s.volume*100)+'%';
 for(let i=0;i<3;i++)$('#cliff'+i).value=s.cliffThreshold[i];
 $('#wifiNote').textContent=s.wifiConnected?'Подключён к '+s.wifiSsid+', адрес '+s.ip:'Если при включении сеть недоступна, робот через полминуты поднимает точку '+s.apSsid+'. Пароль у неё тот же, что у этой панели.';}
 async function saveSettings(){if(!settingsOk){toast('Сначала дождись загрузки настроек');return}const b={};
-['toxicity','quietEnabled','quietFrom','quietTo','tzOffsetHours','soundEnabled','wheelsEnabled','honeymoonMin','sleepAfterMin','deepSleepAfterMin','hidEnabled','telegramEnabled','tgToken','tgChatId','wifiSsid','wifiPass','hostname','touchThresholdPct'].forEach(k=>{const e=document.getElementById(k);if(e.type==='checkbox')b[k]=e.checked;else if(e.type==='number'||e.tagName==='SELECT'){if(e.value!=='')b[k]=+e.value}else b[k]=e.value});
+['toxicity','quietEnabled','quietFrom','quietTo','tzOffsetHours','soundEnabled','wheelsEnabled','honeymoonMin','sleepAfterMin','deepSleepAfterMin','wifiSsid','wifiPass','hostname','touchThresholdPct'].forEach(k=>{const e=document.getElementById(k);if(e.type==='checkbox')b[k]=e.checked;else if(e.type==='number'||e.tagName==='SELECT'){if(e.value!=='')b[k]=+e.value}else b[k]=e.value});
 b.volume=$('#volume').value/100;b.cliffThreshold=[0,1,2].map(i=>+$('#cliff'+i).value||0);
 const r=await api('/api/settings',b);if(r&&r.ok!==false)loadSettings();}
 

@@ -16,9 +16,9 @@ Describe step by step what the owner sees.
 
 ## Что нужно из железа / Hardware it needs
 
-Колёса, дальномер, микрофон, клавиатура, Telegram.
+Колёса, дальномер, микрофон, динамик.
 
-Wheels, ToF sensor, microphone, keyboard, Telegram.
+Wheels, ToF sensor, microphone, speaker.
 
 ## Уровень вредности / Toxicity level
 
@@ -36,5 +36,4 @@ Noisy pranks are skipped during quiet hours.
 
 - [ ] Ничего не ломает / Breaks nothing
 - [ ] Не трогает данные хозяина / Touches no owner data
-- [ ] Не набирает текст с клавиатуры / Types no text
 - [ ] Не съезжает со стола / Does not drive off the desk

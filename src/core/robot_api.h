@@ -54,9 +54,6 @@ struct IAudio {
 
 struct IComms {
   virtual ~IComms() {}
-  virtual bool telegram(const char* utf8) = 0;            // queued; false if disabled / queue full
-  virtual bool hidReady() const = 0;                      // BLE host connected and prank allowed
-  virtual void hid(HidAction a) = 0;
   virtual bool timeValid() const = 0;                     // NTP synced
   virtual uint8_t localHour() const = 0;                  // 0..23, only meaningful if timeValid()
   virtual bool wifiUp() const = 0;

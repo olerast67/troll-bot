@@ -39,8 +39,6 @@ inline float fatiguePenalty(const Mood& m, float k) { return 1.0f - k * m.fatigu
 inline bool basicOk(const Prank& p, const Ctx& c) {
   if (c.cfg.toxicity < p.minToxicity()) return false;
   if (p.needsWheels() && !c.cfg.wheelsEnabled) return false;
-  if (p.needsHid() && !c.cfg.hidEnabled) return false;
-  if (p.needsTelegram() && !c.cfg.telegramEnabled) return false;
   if (p.needsOwner() && !c.ownerHere) return false;
   if (p.makesNoise() && c.quietHours && !c.filmMode) return false;
   return true;
@@ -375,54 +373,6 @@ class SneakPrank final : public Prank {
   void freeze(Ctx& c);
   Step     step_ = Step::Done;
   uint32_t absentAt_ = 0, stepAt_ = 0, wanderMaxMs_ = 0;
-};
-
-// ---------------------------------------------------------------- capslock
-// The BLE keyboard: Caps Lock, Scroll Lock, volume down, a mouse twitch. Innocent face.
-class CapsLockPrank final : public Prank {
- public:
-  const char* name() const override { return "capslock"; }
-  bool     background() const override { return true; }
-  const char* title() const override { return "Caps Lock"; }
-  uint8_t  minToxicity() const override { return 2; }
-  bool     needsHid() const override { return true; }
-  bool     makesNoise() const override { return false; }
-  uint32_t cooldownMs() const override { return 60u * 60u * 1000u; }
-  uint32_t reactionWindowMs() const override { return 6u * 60u * 1000u; }
-  float score(const Ctx& c) const override;
-  void  start(Ctx& c) override;
-  bool  update(Ctx& c) override;
-  void  abort(Ctx& c) override;
-
- private:
-  enum class Step : uint8_t { Waiting, After, Finish, Done };
-  Step    step_ = Step::Done;
-  Timer   end_, t_;
-  uint8_t count_ = 0, target_ = 0;
-  uint8_t lastIdx_ = 0;      // index into the action table, so two in a row never repeat
-};
-
-// ---------------------------------------------------------------- telegram
-// One passive-aggressive message to the owner's phone, picked by mood.
-class TelegramPrank final : public Prank {
- public:
-  const char* name() const override { return "telegram"; }
-  const char* title() const override { return "Пишет в Telegram"; }
-  bool     needsTelegram() const override { return true; }
-  bool     makesNoise() const override { return false; }
-  uint32_t cooldownMs() const override { return 3u * 60u * 60u * 1000u; }
-  uint32_t reactionWindowMs() const override { return 5u * 60u * 1000u; }
-  float score(const Ctx& c) const override;
-  void  start(Ctx& c) override;
-  bool  update(Ctx& c) override;
-  void  abort(Ctx& c) override;
-
- private:
-  enum class Step : uint8_t { Sent, Done };
-  void compose(Ctx& c);
-  Step  step_ = Step::Done;
-  Timer t_;
-  char  buf_[160] = {0};
 };
 
 // ---------------------------------------------------------------- no_off

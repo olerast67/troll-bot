@@ -19,14 +19,11 @@ EchoPrank       s_echo;
 MimicPrank      s_mimic;
 FakeNotifPrank  s_fakeNotif;
 SneakPrank      s_sneak;
-CapsLockPrank   s_capsLock;
-TelegramPrank   s_telegram;
 NoOffPrank      s_noOff;
 
 Prank* const s_all[] = {
   &s_catMug, &s_smokeDet, &s_nearRhythm, &s_phoneVib, &s_playDead, &s_edgePeek, &s_stare,
-  &s_dodge,  &s_echo,     &s_mimic,      &s_fakeNotif, &s_sneak,   &s_capsLock, &s_telegram,
-  &s_noOff,
+  &s_dodge,  &s_echo,     &s_mimic,      &s_fakeNotif, &s_sneak,   &s_noOff,
 };
 }  // namespace
 

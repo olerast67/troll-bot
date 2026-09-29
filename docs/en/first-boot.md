@@ -339,11 +339,11 @@ You choose the toxicity level on the Settings tab.
 | Level | Mean interval between pranks | Which pranks are available |
 |---|---|---|
 | 0 | No pranks. | Reflexes, the face and the fake button work. |
-| 1 | 30 minutes | Ten pranks of level one. The list is in [pranks.md](pranks.md). |
-| 2, the default | 10 minutes | Adds `cat_mug`, `play_dead`, `sneak`, `capslock`. |
+| 1 | 30 minutes | Nine pranks of level one. The list is in [pranks.md](pranks.md). |
+| 2, the default | 10 minutes | Adds `cat_mug`, `play_dead`, `sneak`. |
 | 3 | 4 minutes | Same as level 2. |
 
-By default quiet hours run from 23 to 8. Noisy pranks do not start during this time, the robot does not giggle before a prank, does not sigh and does not beep while it is held. Silent pranks remain: `edge_peek`, `stare`, `sneak`, `capslock`, `telegram`.
+By default quiet hours run from 23 to 8. Noisy pranks do not start during this time, the robot does not giggle before a prank, does not sigh and does not beep while it is held. Silent pranks remain: `edge_peek`, `stare`, `sneak`.
 
 1. Tick the quiet hours checkbox («Тихие часы»).
 2. Enter the start and end hours in the fields «С часа» (from hour) and «До часа» (to hour).
@@ -351,58 +351,6 @@ By default quiet hours run from 23 to 8. Noisy pranks do not start during this t
 4. Click Save («Сохранить»).
 
 The robot takes the time from the internet over Wi-Fi. Until the time is received, quiet hours do not apply. In this case the panel header says «Время неизвестно» (time unknown).
-
-## Pairing the keyboard
-
-The robot can pretend to be a Bluetooth keyboard. In the device list of the computer it is called `Wireless Keyboard`. By default the keyboard is off. Only the owner can connect it, from the web panel.
-
-1. On the Settings tab, in the block «Клавиатура по Bluetooth» (Bluetooth keyboard), click «Разрешить сопряжение 2 мин» (allow pairing for 2 min).
-2. Within two minutes open the Bluetooth settings on the computer and add the device `Wireless Keyboard`. You do not need to enter a code.
-3. The panel header shows «Клавиатура подключена» (keyboard connected).
-
-The pairing button ticks the checkbox «Разрешить проказы с клавиатурой» (allow keyboard pranks) by itself. After pairing, the robot connects to this computer without the pairing window. The robot disconnects a device that tries to connect outside the window and without an earlier pairing.
-
-The firmware can press only six actions from a list. There are no other keys in the code. The robot cannot type text.
-
-| Action | Used by the `capslock` prank |
-|---|---|
-| Caps Lock | Yes |
-| Scroll Lock | Yes |
-| Volume down | Yes |
-| Mouse shift by 2 pixels and back | Yes |
-| Volume up | No |
-| Mute | No |
-
-To unpair the keyboard, click «Забыть сопряжения» (forget pairings), clear the checkbox and remove `Wireless Keyboard` from the Bluetooth list on the computer.
-
-Do not connect the keyboard to a work computer that holds data of other people.
-
-## Telegram setup
-
-The robot writes to the owner through a Telegram bot.
-
-1. In Telegram open a chat with `@BotFather` and send the command `/newbot`.
-2. Answer two questions: the name of the bot and its username. The username must end with `bot`.
-3. BotFather sends a token like `123456789:AAH...`. Copy it.
-4. Open a chat with your new bot and send it any message. A bot cannot write first.
-5. Open the address from the example in the browser and put your token in place of `TOKEN`.
-
-```
-https://api.telegram.org/botTOKEN/getUpdates
-```
-
-6. In the answer find the fragment `"chat":{"id":` and the number after it. This is the Chat ID.
-7. On the Settings tab, in the «Telegram» block, tick «Писать в Telegram» (write to Telegram), paste the token and the Chat ID, click Save.
-8. Click «Отправить тест» (send test). The bot sends the message «Проверка связи. Это твой робот. Да, тот самый.»
-
-### Telegram limits
-
-1. The token is stored in the memory of the robot in plain text. Create a separate bot for the robot.
-2. The connection to the server is encrypted, but the firmware does not verify the server certificate.
-3. At least 20 seconds pass between two messages. The `telegram` prank runs at most once in 3 hours.
-4. You need Wi-Fi with internet access. Without a network the messages wait in a queue with four places.
-
-The messages of the robot are in Russian. At critical charge the robot sends the message «Я умираю. Батарея села. Заряди меня, живодёр.», yawns and goes to deep sleep 10 seconds later. The message is sent once per discharge. If you connect the charger within these 10 seconds, the robot does not fall asleep.
 
 ## What next
 

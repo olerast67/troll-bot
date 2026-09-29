@@ -49,8 +49,6 @@ Every prank derives from `Prank` (`src/core/prank.h`). Override what differs fro
 | `minToxicity()` | 1 | 1 harmless, 2 real trolling, 3 only at full toxicity |
 | `needsOwner()` | true | only when the owner is present; `sneak` sets it to false |
 | `needsWheels()` | false | skipped when wheels are off in settings |
-| `needsHid()` | false | needs the BLE keyboard enabled and connected |
-| `needsTelegram()` | false | needs Telegram enabled in the settings |
 | `makesNoise()` | true | blocked during quiet hours; set to false for silent pranks |
 | `background()` | false | true for a prank that mostly waits and leaves the body free: light reflexes and idle fidgets keep running on top of it and the prank is not aborted by them |
 | `cooldownMs()` | 15 min | minimum time between two runs |
@@ -179,8 +177,8 @@ These are enforced by review, and some by the host build, which has no Arduino a
 - Every prank has a beat before the payoff: squint, glance at the owner, 0.5-1.5 s. Slow reads as a cat; fast reads as a machine.
 - Film mode. Wrap pauses in `pu::beat(c, ms)` (capped at 0.5 s when filming) and long spans in `pu::span(c, normalMs, filmMs)`. The web panel is driving; nobody wants to wait eight minutes for `play_dead` on camera.
 - Respect `c.quietHours` if you do anything noisy outside `makesNoise()`, and `c.cfg.wheelsEnabled` before touching the wheels.
-- Mean, never dangerous. Nothing breaks, no real data is touched, the BLE keyboard has a whitelist for a reason. A prank that types text, deletes anything, or drives off the desk on purpose will not be merged.
-- Russian only in user-facing strings (`showText` captions, Telegram lines in `src/pranks/strings_ru.h`). Identifiers, comments and log lines are English.
+- Mean, never dangerous. Nothing breaks and no real data is touched. A prank that deletes anything or drives off the desk on purpose will not be merged.
+- Russian only in user-facing strings (`showText` captions in `src/pranks/strings_ru.h`). Identifiers, comments and log lines are English.
 
 ## Host tests
 
@@ -198,7 +196,7 @@ Tests live in `test/test_brain/test_brain.cpp`. They build a mock `IRobot` that 
 
 For a new prank, add a test that at least:
 
-- runs it to completion with the mock reporting success and checks the calls that make the prank what it is (the paw swipe, the beep count, the message);
+- runs it to completion with the mock reporting success and checks the calls that make the prank what it is (the paw swipe, the beep count, the caption);
 - calls `abort()` in the middle of every `Step` and checks the body ends up stopped, screen on, `Neutral`;
 - checks `score()` is 0 when a requirement is missing (owner absent, wheels off, quiet hours with `makesNoise()`);
 - with `filmMode` on, finishes within a few seconds of simulated time.

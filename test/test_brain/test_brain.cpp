@@ -354,10 +354,9 @@ static void test_low_battery_and_critical(void) {
   TEST_ASSERT_TRUE(sim->rob.audio.saw(Sound::Yawn) >= 1);
 
   sim->post(Ev::BatteryCritical);
-  TEST_ASSERT_EQUAL_INT(1, sim->rob.comms.telegrams);
   TEST_ASSERT_EQUAL_INT((int)Sound::Yawn, (int)sim->rob.audio.lastSound);
   TEST_ASSERT_EQUAL_INT(1, sim->rob.store.getI("crit_said", 0));
-  // The goodbye needs time (Yawn, Telegram over TLS): no deep sleep in the same tick.
+  // The goodbye needs time (the Yawn has to play): no deep sleep in the same tick.
   TEST_ASSERT_EQUAL_INT(0, sim->rob.power.requests);
   sim->advance(9000);
   TEST_ASSERT_EQUAL_INT(0, sim->rob.power.requests);
@@ -368,7 +367,6 @@ static void test_low_battery_and_critical(void) {
   sim->advance(60 * kMin, 500);        // no pranks on a dying battery
   TEST_ASSERT_EQUAL_INT(0, fakeA.starts);
   TEST_ASSERT_EQUAL_INT(1, sim->rob.power.requests);
-  TEST_ASSERT_EQUAL_INT(1, sim->rob.comms.telegrams);
   ASSERT_STATE(State::LowBattery);
 }
 
@@ -410,7 +408,6 @@ static void test_no_battery_sensed_is_not_an_empty_battery(void) {
   sim->advance(30000);
   ASSERT_STATE(State::Idle);
   TEST_ASSERT_EQUAL_INT(0, sim->rob.power.requests);
-  TEST_ASSERT_EQUAL_INT(0, sim->rob.comms.telegrams);
   TEST_ASSERT_EQUAL_INT(0, sim->rob.audio.saw(Sound::Yawn));
 }
 
@@ -420,7 +417,6 @@ static void test_critical_goodbye_is_not_repeated_after_timer_wake(void) {
   sim->begin();
 
   sim->post(Ev::BatteryCritical);
-  TEST_ASSERT_EQUAL_INT(0, sim->rob.comms.telegrams);
   TEST_ASSERT_EQUAL_INT(0, sim->rob.audio.saw(Sound::Yawn));
   sim->advance(2000);
   TEST_ASSERT_EQUAL_INT(1, sim->rob.power.requests);

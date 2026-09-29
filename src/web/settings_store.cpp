@@ -12,7 +12,8 @@ namespace {
 // APPEND-ONLY: new fields go to the end of the struct and keep SETTINGS_VERSION, so a blob
 // written by an older firmware (shorter) or a newer one (longer) still loads. Bump the version
 // only for an incompatible change (field removed, resized or reordered) and add a converter.
-constexpr uint8_t     SETTINGS_VERSION = 1;
+constexpr uint8_t     SETTINGS_VERSION = 2;
+constexpr uint8_t     SETTINGS_VERSION_1 = 1;      // converted on load, see SettingsV1
 constexpr const char* CFG_NAMESPACE    = "cfg";
 constexpr const char* CFG_KEY          = "blob";
 constexpr const char* PASSWORD_KEY     = "devpw";
@@ -38,8 +39,83 @@ void terminateStrings(Settings& s) {
   s.hostname[sizeof(s.hostname) - 1] = 0;
   s.wifiSsid[sizeof(s.wifiSsid) - 1] = 0;
   s.wifiPass[sizeof(s.wifiPass) - 1] = 0;
-  s.tgToken[sizeof(s.tgToken) - 1]   = 0;
-  s.tgChatId[sizeof(s.tgChatId) - 1] = 0;
+}
+
+// The layout of a version 1 blob. Four of its fields belonged to features that no longer
+// exist; they are kept here as padding of the right size and are dropped by the converter.
+struct SettingsV1 {
+  uint8_t  toxicity;
+  bool     quietEnabled;
+  uint8_t  quietFrom;
+  uint8_t  quietTo;
+  bool     soundEnabled;
+  float    volume;
+  bool     wheelsEnabled;
+  bool     unused1;
+  bool     unused2;
+  bool     filmMode;
+  uint16_t honeymoonMin;
+  uint16_t sleepAfterMin;
+  uint16_t deepSleepAfterMin;
+  uint16_t cliffThreshold[3];
+  uint16_t touchThresholdPct;
+  int8_t   tzOffsetHours;
+  char     hostname[32];
+  char     wifiSsid[33];
+  char     wifiPass[65];
+  char     unused3[64];
+  char     unused4[24];
+};
+
+void toV1(const Settings& s, SettingsV1& v) {
+  memset(&v, 0, sizeof(v));
+  v.toxicity          = s.toxicity;
+  v.quietEnabled      = s.quietEnabled;
+  v.quietFrom         = s.quietFrom;
+  v.quietTo           = s.quietTo;
+  v.soundEnabled      = s.soundEnabled;
+  v.volume            = s.volume;
+  v.wheelsEnabled     = s.wheelsEnabled;
+  v.honeymoonMin      = s.honeymoonMin;
+  v.sleepAfterMin     = s.sleepAfterMin;
+  v.deepSleepAfterMin = s.deepSleepAfterMin;
+  memcpy(v.cliffThreshold, s.cliffThreshold, sizeof(v.cliffThreshold));
+  v.touchThresholdPct = s.touchThresholdPct;
+  v.tzOffsetHours     = s.tzOffsetHours;
+  memcpy(v.hostname, s.hostname, sizeof(v.hostname));
+  memcpy(v.wifiSsid, s.wifiSsid, sizeof(v.wifiSsid));
+  memcpy(v.wifiPass, s.wifiPass, sizeof(v.wifiPass));
+}
+
+void fromV1(const SettingsV1& v, Settings& s) {
+  s.toxicity          = v.toxicity;
+  s.quietEnabled      = v.quietEnabled;
+  s.quietFrom         = v.quietFrom;
+  s.quietTo           = v.quietTo;
+  s.soundEnabled      = v.soundEnabled;
+  s.volume            = v.volume;
+  s.wheelsEnabled     = v.wheelsEnabled;
+  s.honeymoonMin      = v.honeymoonMin;
+  s.sleepAfterMin     = v.sleepAfterMin;
+  s.deepSleepAfterMin = v.deepSleepAfterMin;
+  memcpy(s.cliffThreshold, v.cliffThreshold, sizeof(s.cliffThreshold));
+  s.touchThresholdPct = v.touchThresholdPct;
+  s.tzOffsetHours     = v.tzOffsetHours;
+  memcpy(s.hostname, v.hostname, sizeof(s.hostname));
+  memcpy(s.wifiSsid, v.wifiSsid, sizeof(s.wifiSsid));
+  memcpy(s.wifiPass, v.wifiPass, sizeof(s.wifiPass));
+}
+
+// Values a damaged or foreign blob could carry are pulled back into their ranges.
+void sanitize(Settings& s) {
+  const Settings def;
+  if (s.toxicity > 3) s.toxicity = def.toxicity;
+  if (s.quietFrom > 23) s.quietFrom = def.quietFrom;
+  if (s.quietTo > 23) s.quietTo = def.quietTo;
+  if (!(s.volume >= 0.0f && s.volume <= 1.0f)) s.volume = def.volume;
+  if (s.tzOffsetHours < -12 || s.tzOffsetHours > 14) s.tzOffsetHours = def.tzOffsetHours;
+  if (s.touchThresholdPct < 101 || s.touchThresholdPct > 300) s.touchThresholdPct = def.touchThresholdPct;
+  if (s.hostname[0] == 0) memcpy(s.hostname, def.hostname, sizeof(s.hostname));
 }
 }  // namespace
 
@@ -106,6 +182,22 @@ bool loadSettings(Settings& s) {
     log_w("settings: short read (%u of %u) — keeping defaults", (unsigned)got, (unsigned)stored);
     return false;
   }
+  const size_t have = stored - 1;
+  if (buf[0] == SETTINGS_VERSION_1) {
+    // Version 1: read it through its own layout, keep every field that still exists (Wi-Fi
+    // credentials and hostname included) and write the blob back in the current layout, so
+    // the fields that were dropped leave the flash.
+    SettingsV1 old;
+    toV1(s, old);                                      // defaults for what a short blob lacks
+    memcpy(&old, buf.get() + 1, have < sizeof(old) ? have : sizeof(old));
+    fromV1(old, s);
+    terminateStrings(s);
+    sanitize(s);
+    s.filmMode = false;
+    log_i("settings: converted from version 1 (host '%s', wifi '%s')", s.hostname, s.wifiSsid);
+    if (!saveSettings(s)) log_w("settings: the converted settings could not be written back");
+    return true;
+  }
   if (buf[0] != SETTINGS_VERSION) {
     log_w("settings: version %u, firmware expects %u — keeping defaults", buf[0], SETTINGS_VERSION);
     return false;
@@ -113,7 +205,6 @@ bool loadSettings(Settings& s) {
   // Append-only layout: take what both sides know. Fields this firmware added after the blob
   // was written keep the values the caller passed in (the defaults); fields written by a newer
   // firmware are ignored.
-  const size_t have = stored - 1;
   const size_t take = have < sizeof(Settings) ? have : sizeof(Settings);
   memcpy(&s, buf.get() + 1, take);
   if (stored != BLOB_SIZE) {
@@ -133,7 +224,7 @@ bool saveSettings(const Settings& s) {
     return false;
   }
   // Film mode is a session flag: it is never written as ON, so a save made while filming
-  // (settings form, cliff calibration, HID pairing) cannot switch quiet hours off for good.
+  // (settings form, cliff calibration) cannot switch quiet hours off for good.
   Settings stored = s;
   stored.filmMode = false;
   uint8_t buf[BLOB_SIZE];

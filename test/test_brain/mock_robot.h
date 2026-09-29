@@ -125,24 +125,10 @@ struct MockAudio : IAudio {
 
 // ------------------------------------------------------------ comms
 struct MockComms : IComms {
-  char      lastTelegram[160] = {0};
-  int       telegrams = 0;
-  bool      telegramOk = true;
-  bool      hidOk = false;
-  HidAction lastHid = HidAction::None;
-  int       hids = 0;
-  bool      timeOk = false;
-  uint8_t   hour = 12;
-  bool      wifi = false;
+  bool    timeOk = false;
+  uint8_t hour = 12;
+  bool    wifi = false;
 
-  bool telegram(const char* utf8) override {
-    ++telegrams;
-    strncpy(lastTelegram, utf8 ? utf8 : "", sizeof(lastTelegram) - 1);
-    lastTelegram[sizeof(lastTelegram) - 1] = 0;
-    return telegramOk;
-  }
-  bool hidReady() const override { return hidOk; }
-  void hid(HidAction a) override { lastHid = a; ++hids; }
   bool timeValid() const override { return timeOk; }
   uint8_t localHour() const override { return hour; }
   bool wifiUp() const override { return wifi; }
@@ -246,7 +232,7 @@ struct FakePrank : Prank {
   char     title_[32] = "Фейк";
   float    scoreValue = 1.0f;
   uint8_t  minTox = 1;
-  bool     owner = true, wheels = false, hid = false, tg = false, noise = true;
+  bool     owner = true, wheels = false, noise = true;
   bool     inBackground = false;
   uint32_t cooldown = 60u * 1000u;
   uint32_t window = 20000;
@@ -270,8 +256,6 @@ struct FakePrank : Prank {
   uint8_t  minToxicity() const override { return minTox; }
   bool     needsOwner() const override { return owner; }
   bool     needsWheels() const override { return wheels; }
-  bool     needsHid() const override { return hid; }
-  bool     needsTelegram() const override { return tg; }
   bool     makesNoise() const override { return noise; }
   bool     background() const override { return inBackground; }
   uint32_t cooldownMs() const override { return cooldown; }

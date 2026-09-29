@@ -156,23 +156,6 @@ Build and upload errors are covered at the end of [flashing.md](flashing.md).
 | The robot travels more or less than requested. | The speed constant does not fit the motors. | Calibrate `MOTION_CM_PER_S` as described in [first-boot.md](first-boot.md). |
 | The `cat_mug` prank ends with a snort every time. | The robot did not find the edge or the object, or the object did not move. | Check step by step: the maneuver «К краю» (to the edge), the rangefinder sees the mug closer than 110 mm, the paw reaches the mug. |
 
-## Bluetooth keyboard
-
-| What you see | Cause | What to do |
-|---|---|---|
-| The device `Wireless Keyboard` is not in the Bluetooth list. | The pairing window is closed. It lasts 2 minutes. | Click «Разрешить сопряжение 2 мин» (allow pairing for 2 min) and look for the device at once. |
-| The computer connects and disconnects at once. | An old pairing is left on the computer. | Remove the device on the computer, click «Забыть сопряжения» (forget pairings) in the panel and pair again. |
-| The `capslock` prank does not start. | The toxicity level is below 2, the keyboard is not connected, or the 1 hour cooldown is running. | Check the panel header and the toxicity level. |
-
-## Telegram
-
-| What you see | Cause | What to do |
-|---|---|---|
-| The test button answers «Telegram не настроен или выключен» (Telegram is not configured or is off). | The checkbox is not ticked, or the token or the Chat ID is empty. | Fill in the fields and click Save («Сохранить»). |
-| The test button answers «Нет Wi-Fi» (no Wi-Fi). | The robot is not on the home network. | Connect the robot to the network. |
-| The test was sent, no message arrived. The log has `telegram: send failed, HTTP 401`. | Wrong token. | Copy the token from BotFather again. |
-| The log has `HTTP 400`. | Wrong Chat ID, or you did not write to the bot first. | Send the bot a message and get the Chat ID by the steps in [first-boot.md](first-boot.md). |
-
 ## Behaviour
 
 | What you see | Cause | What to do |
@@ -181,7 +164,7 @@ Build and upload errors are covered at the end of [flashing.md](flashing.md).
 | After every restart there are no pranks for 15 minutes. | The honeymoon starts at every power-on. | Lower «Добрый после включения, мин» (nice after power-on, min) or turn film mode on. |
 | Film mode is off after a restart. | Film mode is not written to memory. | Tick the checkbox on the Filming tab again. |
 | The robot does not hear a clap or a shout right after its own sound. | While the robot plays a sound, drives or moves its servos, and about a second after, the microphone is off. | Wait a second and clap again. |
-| A prank in the list is shown pale. | Something blocks it now: the level, the wheels, the keyboard, Telegram, quiet hours or the absence of the owner. | The conditions of each prank are in [pranks.md](pranks.md). |
+| A prank in the list is shown pale. | Something blocks it now: the level, the wheels, quiet hours or the absence of the owner. | The conditions of each prank are in [pranks.md](pranks.md). |
 | The robot makes noise at night. | The time was not received, the time zone is wrong, or film mode is on. | Check the panel header, the time zone field («Часовой пояс») and the checkbox on the Filming tab («Съёмка»). |
 | One prank repeats more often than the others. | It has a high weight: it got reactions more often. | The weight is shown as a bar on the Pranks tab («Проказы»). The button «Сбросить обучение» (reset learning) returns all pranks to 0.5. |
 | The robot falls asleep although the owner is present. | There is no radar, and there were no touches or sounds for 20 minutes. | Raise «Спать без хозяина через, мин» (sleep without the owner after, min) or install a radar. |
@@ -198,4 +181,4 @@ If the tables did not help, open an issue at `https://github.com/olerast67/troll
 3. The log from power-on to the error. Copy it from the `pio device monitor` window.
 4. A step-by-step description: what you did, what the robot did, what you expected.
 
-Before you send it, remove the name of your Wi-Fi network and the line `settings: device password` from the log: it holds the device password. The firmware does not write the Wi-Fi password or the Telegram token to the log.
+Before you send it, remove the name of your Wi-Fi network and the line `settings: device password` from the log: it holds the device password. The firmware does not write the Wi-Fi password to the log.

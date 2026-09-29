@@ -32,7 +32,7 @@ constexpr uint32_t kLoudRefractoryMs = 1500;
 constexpr uint32_t kDeepSleepWakeMs  = DEEP_SLEEP_WAKE_MS;
 constexpr uint32_t kCriticalWakeMs   = DEEP_SLEEP_WAKE_CRITICAL_MS;   // empty battery: hourly
 constexpr uint32_t kCriticalHoldMs   = 10000;          // vbat under critical this long (no event)
-constexpr uint32_t kGoodbyeMs        = 10000;          // Yawn + Telegram get this long, then deep sleep
+constexpr uint32_t kGoodbyeMs        = 10000;          // the Yawn gets this long, then deep sleep
 constexpr uint32_t kGoodbyeQuietMs   = 1500;           // timer wake, still empty: straight back to sleep
 constexpr uint32_t kLowHoldMs        = 3000;           // vbat under low this long (no event)
 constexpr uint32_t kSelfNoiseTailMs  = 800;            // mic stays deaf this long after own sound / motors
@@ -94,7 +94,6 @@ constexpr const char* kKeyFatigue  = "m_fatigue";
 constexpr const char* kKeyCritSaid = "crit_said";      // 1 = goodbye said, battery not recovered yet
 
 // ---- user-facing strings (Russian)
-constexpr const char* kTelegramDying = "Я умираю. Батарея села. Заряди меня, живодёр.";
 constexpr const char* kTextChargeMe  = "Заряди меня";
 constexpr const char* kTextLowBatt   = "Батарея садится";
 
@@ -821,8 +820,6 @@ bool Brain::prankAllowed(const Prank* p, uint32_t now, bool ignoreCooldown) cons
   if (!p) return false;
   if (cfg_.toxicity == 0 || cfg_.toxicity < p->minToxicity()) return false;
   if (p->needsWheels() && !cfg_.wheelsEnabled) return false;
-  if (p->needsHid() && (!cfg_.hidEnabled || !r_.comms.hidReady())) return false;
-  if (p->needsTelegram() && !cfg_.telegramEnabled) return false;
   if (p->needsOwner() && !ownerHere_) return false;
   if (p->makesNoise() && quietHours_ && !cfg_.filmMode) return false;
   if (!ignoreCooldown && !cfg_.filmMode && p->lastRun != 0 &&
@@ -1019,8 +1016,8 @@ void Brain::powerLayer(uint32_t now) {
     r_.store.putI(kKeyCritSaid, 0);
   }
 
-  // The goodbye needs time: the Yawn has to play and the comms task has to send the Telegram
-  // line (TLS, seconds). main parks the body as soon as the request is pending.
+  // The goodbye needs time: the Yawn has to play. main parks the body as soon as the request
+  // is pending.
   if (criticalSaid_ && !deepSleepRequested_ &&
       elapsed(now, criticalAt_) >= (criticalQuiet_ ? kGoodbyeQuietMs : kGoodbyeMs)) {
     deepSleepRequested_ = true;
@@ -1421,7 +1418,6 @@ void Brain::enterCritical(uint32_t now) {
   setFace(Expression::Sleepy, 400);
   r_.motion.gesture(Gesture::Nap);
   if (!criticalQuiet_) {
-    r_.comms.telegram(kTelegramDying);
     r_.audio.play(Sound::Yawn, true);
     critStored_ = true;
     r_.store.putI(kKeyCritSaid, 1);

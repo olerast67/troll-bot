@@ -184,7 +184,7 @@
 #define TASK_PRIO_AUDIO    1
 #define TASK_PRIO_COMMS    1
 #define CORE_REALTIME      1   // sensors, motion, brain, face
-#define CORE_NETWORK       0   // audio, comms, Wi-Fi, BLE
+#define CORE_NETWORK       0   // audio, comms, Wi-Fi
 
 // ---------------------------------------------------------------- Deep sleep
 // Peripheral power switch. One GPIO drives the load switches that feed every module (the 5 V
@@ -196,7 +196,7 @@
 #define PERIPH_POWER_UP_MS          150        // modules need this long after the rail comes up
 #define DEEP_SLEEP_WAKE_MS          600000u    // owner away: look around every 10 min
 #define DEEP_SLEEP_WAKE_CRITICAL_MS 3600000u   // empty battery: look for the charger every hour
-#define DEEP_SLEEP_PARK_MAX_MS      12000      // main waits this long for the goodbye sound / Telegram
+#define DEEP_SLEEP_PARK_MAX_MS      12000      // main waits this long for the goodbye sound
 #define DEEP_SLEEP_PROBE_RADAR_MS   3000       // timer wake: listen to the radar this long, silently
 #define DEEP_SLEEP_PROBE_HITS       5          // ...and boot when it reports a person this many frames in a row
 
@@ -204,10 +204,8 @@
 #define MAX_PRANKS         24
 #define EVENT_QUEUE_LEN    32
 #define COMMAND_QUEUE_LEN  8
-#define TELEGRAM_QUEUE_LEN 4
 
 // ---------------------------------------------------------------- Identity
 #define DEFAULT_HOSTNAME   "troll"
 #define AP_SSID_PREFIX     "TROLL-"
 // The access point, the panel and OTA share the per-device password, see web/settings_store.h.
-#define BLE_DEVICE_NAME    "Wireless Keyboard"   // what the owner sees in the Bluetooth list

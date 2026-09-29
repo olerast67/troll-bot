@@ -32,8 +32,6 @@ class Prank {
   virtual uint8_t minToxicity() const { return 1; }
   virtual bool needsOwner() const { return true; }
   virtual bool needsWheels() const { return false; }
-  virtual bool needsHid() const { return false; }
-  virtual bool needsTelegram() const { return false; }
   virtual bool makesNoise() const { return true; }   // blocked in quiet hours
   // A prank that mostly waits and leaves the body free: light reflexes and idle fidgets keep
   // running on top of it (smoke_det, echo, ...). Every other prank owns the body.

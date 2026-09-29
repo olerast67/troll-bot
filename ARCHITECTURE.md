@@ -17,7 +17,7 @@ source of truth for signatures; this file explains intent, threading and behavio
 4. **Unpredictable timing.** Intervals are exponentially distributed (`Rng::expo`), never fixed.
 5. **Waves, not a constant drip.** After a big prank `fatigue` rises and the robot rests.
 6. **Mean, never dangerous.** Nothing is broken, no real data touched, quiet hours by default,
-   a `toxicity` dial 0–3. The BLE keyboard can only press a whitelisted handful of keys.
+   a `toxicity` dial 0–3.
 7. **It learns.** Every prank is an arm of a multi-armed bandit. After a prank the robot watches
    20 s for a reaction (touch, shake, lift, shout, clap, owner leaning in, fake button). Reaction →
    that prank's `learned` weight goes up, silence → down. Weights persist.
@@ -87,9 +87,6 @@ AsyncWebServer server(80);
 server.on("/api/state", HTTP_GET, [](AsyncWebServerRequest* r){ r->send(200, "application/json", s); });
 server.on("/api/x", HTTP_POST, [](AsyncWebServerRequest* r){ r->send(200); }, nullptr,
           [](AsyncWebServerRequest* r, uint8_t* data, size_t len, size_t index, size_t total){ /* body */ });
-// NimBLE 2.x
-NimBLEDevice::init(name); NimBLEServer* s = NimBLEDevice::createServer(); NimBLEHIDDevice hid(s);
-NimBLECharacteristic* in = hid.getInputReport(1); in->setValue(buf, len); in->notify();
 // LovyanGFX: a custom LGFX class deriving lgfx::LGFX_Device with lgfx::Bus_SPI + lgfx::Panel_ST7735S.
 ```
 
@@ -105,7 +102,7 @@ is defined for the host build (core + pranks only).
 | brain | 1 | 2 | 50 Hz | `Brain::onEvent/tick/command`; publishes `Telemetry` |
 | face | 1 | 1 | 30 fps | rendering |
 | audio | 0 | 1 | event-driven | buzzer sequencer, wav streaming |
-| comms | 0 | 1 | ~20 Hz | Wi-Fi manager, OTA, Telegram queue, NTP, connectivity events |
+| comms | 0 | 1 | ~20 Hz | Wi-Fi manager, OTA, NTP, connectivity events |
 | async_tcp | 0 | — | — | web panel callbacks (library task) |
 
 Rules:
@@ -121,7 +118,7 @@ Rules:
 * No dynamic allocation in the 50/100 Hz loops. Big buffers (sprite, wav chunk) go to PSRAM via
   `heap_caps_malloc(..., MALLOC_CAP_SPIRAM)` or `ps_malloc`.
 * Deep sleep is requested through `IPower`. `main.cpp` then waits until the audio engine is
-  silent and `Comms::idle()` is true (at most `DEEP_SLEEP_PARK_MAX_MS`), parks the body, parks
+  silent and `Comms::idle()` is true (no firmware update being written; at most `DEEP_SLEEP_PARK_MAX_MS`), parks the body, parks
   the sensor task (`SensorHub::stopTask()`) and calls `enterDeepSleep()`. See 6.10.
 * The robot must not hear or see itself. `main.cpp` reports `AudioEngine::busy()` and the motion
   task reports gestures and eased servo moves through `SensorHub::setSelfNoise()`; the wheels
@@ -141,7 +138,7 @@ src/
     brain.cpp              layers, states, scheduling, learning, mood, telemetry
     names.cpp              soundName/soundFromName/stateName/expressionName
   pranks/                  PURE C++, one file per prank + registry.cpp, pranks.h (classes and
-                           shared helpers), strings_ru.h (Telegram lines, captions)
+                           shared helpers), strings_ru.h (face captions)
   hal/                     Arduino / ESP-IDF drivers
     event_bus.cpp  imu.cpp touch.cpp cliff.cpp mic.cpp battery.cpp tof.cpp radar.cpp sensors.cpp
     motors.cpp servos.cpp motion.cpp
@@ -149,7 +146,7 @@ src/
     buzzer.cpp speaker.cpp audio.cpp
     power.cpp
   web/
-    settings_store.cpp wifi_mgr.cpp ota.cpp telegram.cpp ble_hid.cpp comms.cpp
+    settings_store.cpp wifi_mgr.cpp ota.cpp comms.cpp
     panel.cpp panel_html.h (embedded page)
 test/test_brain/test_brain.cpp      host unit tests (Unity) with a mock IRobot
 tools/gen_sounds.py                 synthesises data/sounds/*.wav (no numpy)
@@ -216,7 +213,7 @@ ToF then sees the mug, not the owner).
 ### 6.5 Reflexes (pre-empt a prank via `abort()`; the safety layer pre-empts everything)
 
 Background pranks (`Prank::background()` is true: `smoke_det`, `near_rhythm`, `fake_notif`,
-`echo`, `mimic`, `capslock`, and `dodge` while it is not driving) only wait. Light reflexes
+`echo`, `mimic`, and `dodge` while it is not driving) only wait. Light reflexes
 (petting, nose, back, shout, arrival, lean-in, bump, charger) and the idle fidgets run on top of
 them and the prank keeps running; after such a reflex the face returns to Neutral. Every other
 prank is exclusive: light reflexes are ignored while it runs. Shake, FreeFall, Lifted and
@@ -242,7 +239,7 @@ Flipped pre-empt every prank.
 | OwnerLeft | Bored; sleep timer starts. |
 | OwnerLeaningIn | Innocent expression (playing nice) unless in `play_dead`. |
 | FakeButton | starts the `no_off` prank immediately (bypasses scheduling). |
-| BatteryLow | LowBattery state. BatteryCritical → Telegram "я умираю", `Yawn`, `Nap`, deep sleep request 10 s later (6.10). Both are ignored when no battery is sensed. |
+| BatteryLow | LowBattery state. BatteryCritical → `Yawn`, `Nap`, deep sleep request 10 s later (6.10). Both are ignored when no battery is sensed. |
 | ChargerConnected | Pleased 2 s, `Purr`. Cancels a pending goodbye. |
 
 ### 6.6 Idle layer
@@ -253,6 +250,8 @@ the motion task when idle. Sleepy face when boredom > 85 and nothing happens; Sl
 owner is gone.
 
 ### 6.7 Pranks (`src/pranks/`), name → behaviour
+
+13 pranks.
 
 | name | title (RU) | needs | behaviour |
 |---|---|---|---|
@@ -268,14 +267,12 @@ owner is gone.
 | `mimic` | Передразнивает | — | Armed for 5 min: while Talking → `Yap` gesture + `BlaBla`, Mocking face; stops when silent. One episode lasts at most 8 s, at most 8 episodes; `BlaBla` is repeated only after a 0.9 s listening pause so the robot does not react to its own voice. |
 | `fake_notif` | Уведомление | — | When the owner is present, still and the room is quiet: one `Notification`, Innocent face. Repeat 2–4 times over 10 min. |
 | `sneak` | Переехал | wheels | needsOwner false, only when the owner is **absent** ≥ 2 min: `Wander` 15–40 s with cliff safety, then `TurnToHeading(owner)` and freeze Innocent. cooldown 2 h. |
-| `capslock` | Caps Lock | hid | `hidReady()`: 1–3 actions over 5 min from {CapsLockToggle, VolumeDown, MouseJiggle, ScrollLockToggle}, Innocent face throughout, `Hehe` after each, quietly. |
-| `telegram` | Пишет в Telegram | telegram | One message from `strings_ru.h` (passive-aggressive, 30+ lines, some referencing mood/grudge/how long you were away). cooldown 3 h. |
 | `no_off` | Не выключается | — | Only via FakeButton. Presses within 300 ms of the start are ignored (the press that started it is not counted twice). Sequence: Innocent "ты серьёзно?" (showText), `HeadShake`; second press: screen off, 2 s, screen on Smug + `Hehe`; third press: "fake off" — screen off, relaxed, 40 s later one `Beep` and Evil grin, then Neutral as if nothing happened. |
 
 Every prank: state machine on `Timer`s, `update()` returns false when done, `abort()` restores
 the body (`stop()`, `PawRetract`, screen on, `Neutral`). `score()` returns 0 when it cannot run
 and otherwise 0.5–2.0 scaled by mood: boredom favours loud ones, grudge favours `cat_mug`,
-`play_dead`, `capslock`; high fatigue lowers wheel pranks.
+`play_dead`; high fatigue lowers wheel pranks.
 
 ### 6.8 Sounds
 
@@ -300,7 +297,7 @@ open over ~120 ms.
 * Charger: a TP4056 never lifts the cell above 4.20 V. The charger is recognised by the voltage
   rising 40 mV within 2 min while the wheels are idle, or by a level above `VBAT_CHARGING`
   (4.18 V). Constants at the top of `hal/battery.cpp`.
-* Critical battery: goodbye (Sleepy, `Nap`, `Yawn`, Telegram line), deep sleep request 10 s
+* Critical battery: goodbye (Sleepy, `Nap`, `Yawn`), deep sleep request 10 s
   later, wake timer `DEEP_SLEEP_WAKE_CRITICAL_MS` (60 min). A charger within those 10 s cancels
   it. The goodbye is said once per discharge (store key `crit_said`, cleared when charging or
   above `VBAT_LOW` + 0.15 V).
@@ -353,13 +350,12 @@ Single embedded HTML page (Russian UI, dark, mobile-first, no frameworks, plain 
 JSON API, refresh every second). Sections: состояние (state, mood bars, current/next prank),
 проказы (list with learned bar, runs, «Запустить» buttons, «Стоп»), режим съёмки (buttons for
 every Expression, Gesture, Sound, Maneuver with param; drive pad), датчики (live snapshot),
-настройки (toxicity, quiet hours, sound, wheels, HID + «Разрешить сопряжение 2 мин», Telegram
-token/chat + «Тест», Wi-Fi, hostname, timezone, calibrate cliff/touch, reset heading, reset
-learning, reboot), обновление (firmware / filesystem upload).
+настройки (toxicity, quiet hours, sound, wheels, Wi-Fi, hostname, timezone, calibrate
+cliff/touch, reset heading, reset learning, reboot), обновление (firmware / filesystem upload).
 
 ## 8. Coding rules
 
-* English identifiers and comments; Russian only in user-facing strings (panel, Telegram, showText).
+* English identifiers and comments; Russian only in user-facing strings (panel, showText).
 * `namespace troll` everywhere. One class per file, file name = header name.
 * Use constants from `config.h`; add new ones there rather than inline.
 * Logging with `log_i/log_w/log_e` (ESP) — never `Serial.print` in modules.

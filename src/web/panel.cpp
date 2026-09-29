@@ -1,8 +1,8 @@
 // Troll Bot — the web panel: ESPAsyncWebServer on port 80, the embedded page and the JSON API.
 //
 // Every handler runs on the async_tcp task. It reads telemetryShare / sensors.snapshot(), posts
-// Commands to the brain and pokes the thread-safe entry points of audio / motion / wifi / hid.
-// Anything that blocks (cliff / touch calibration, a Telegram test send) is handed to the comms
+// Commands to the brain and pokes the thread-safe entry points of audio / motion / wifi.
+// Anything that blocks (cliff / touch calibration) is handed to the comms
 // task through commsPostJob() and answered with "queued".
 //
 // Access: every route, the page included, asks for HTTP digest authentication (user
@@ -18,8 +18,6 @@
 #include <memory>
 #include "settings_store.h"
 #include "wifi_mgr.h"
-#include "ble_hid.h"
-#include "telegram.h"
 #include "ota.h"
 #include "comms.h"
 #include "hal/sensors.h"
@@ -40,13 +38,10 @@ constexpr size_t      MAX_BODY_BYTES   = 2048;
 constexpr uint32_t    DRIVE_DEFAULT_MS = 300;
 constexpr uint32_t    DRIVE_MIN_MS     = 20;
 constexpr uint32_t    DRIVE_MAX_MS     = 3000;
-constexpr uint32_t    PAIR_DEFAULT_MS  = 120000;
-constexpr uint32_t    PAIR_MAX_MS      = 600000;
 constexpr uint32_t    REBOOT_DELAY_MS  = 200;
 constexpr const char* JSON_MIME        = "application/json";
 constexpr const char* HTML_MIME        = "text/html; charset=utf-8";
 constexpr const char* MASK             = "***";
-constexpr const char* TG_TEST_TEXT     = "Проверка связи. Это твой робот. Да, тот самый.";
 constexpr const char* AUTH_REALM       = "Troll Bot";
 constexpr const char* CSRF_HEADER      = "X-Troll";
 constexpr const char* MSG_UPDATING     = "Идёт обновление, робот стоит на месте";
@@ -202,8 +197,6 @@ void settingsToJson(const Settings& s, JsonDocument& d) {
   d["soundEnabled"]      = s.soundEnabled;
   d["volume"]            = s.volume;
   d["wheelsEnabled"]     = s.wheelsEnabled;
-  d["hidEnabled"]        = s.hidEnabled;
-  d["telegramEnabled"]   = s.telegramEnabled;
   d["filmMode"]          = s.filmMode;
   d["honeymoonMin"]      = s.honeymoonMin;
   d["sleepAfterMin"]     = s.sleepAfterMin;
@@ -215,20 +208,16 @@ void settingsToJson(const Settings& s, JsonDocument& d) {
   d["hostname"]          = s.hostname;
   d["wifiSsid"]          = s.wifiSsid;
   d["wifiPass"]          = s.wifiPass[0] ? MASK : "";
-  d["tgToken"]           = s.tgToken[0] ? MASK : "";
-  d["tgChatId"]          = s.tgChatId;
 }
 }  // namespace
 
 // ================================================================== WebPanel
 
-void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, BleHid& hid, Telegram& tg,
-                     AudioEngine& audio, MotionController& motion, NvsStore& store) {
+void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, AudioEngine& audio,
+                     MotionController& motion, NvsStore& store) {
   cfg_     = &cfg;
   sensors_ = &sensors;
   wifi_    = &wifi;
-  hid_     = &hid;
-  tg_      = &tg;
   audio_   = &audio;
   motion_  = &motion;
   store_   = &store;
@@ -313,14 +302,6 @@ void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, BleHi
     w["ip"]       = wifi_->ip();
     w["apSsid"]   = wifi_->apSsid();
     w["rssi"]     = wifi_->connected() ? (int)WiFi.RSSI() : 0;
-    JsonObject h  = d["hid"].to<JsonObject>();
-    h["enabled"]  = hid_->enabled();
-    h["connected"] = hid_->connected();
-    h["pairing"]  = hid_->pairingOpen();
-    JsonObject tg = d["telegram"].to<JsonObject>();
-    tg["configured"] = tg_->configured();
-    tg["sent"]    = tg_->sent();
-    tg["failed"]  = tg_->failed();
     JsonObject tm = d["time"].to<JsonObject>();
     tm["valid"]   = wifi_->timeValid();
     tm["hour"]    = wifi_->localHour();
@@ -375,8 +356,6 @@ void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, BleHi
     d["wifiConnected"] = wifi_->connected();
     d["ip"]            = wifi_->ip();
     d["apSsid"]        = wifi_->apSsid();
-    d["hidConnected"]  = hid_->connected();
-    d["tgConfigured"]  = tg_->configured();
     d["fw"]            = TROLL_FW_VERSION;
     sendJson(req, d);
   });
@@ -399,8 +378,6 @@ void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, BleHi
     takeBool(d["soundEnabled"], c.soundEnabled);
     if (d["volume"].is<float>()) c.volume = clampf(d["volume"].as<float>(), 0.f, 1.f);
     takeBool(d["wheelsEnabled"], c.wheelsEnabled);
-    takeBool(d["hidEnabled"], c.hidEnabled);
-    takeBool(d["telegramEnabled"], c.telegramEnabled);
     takeBool(d["filmMode"], c.filmMode);
     takeInt(d["honeymoonMin"], c.honeymoonMin, 0, 600);
     takeInt(d["sleepAfterMin"], c.sleepAfterMin, 1, 1440);
@@ -418,12 +395,10 @@ void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, BleHi
     takeInt(d["tzOffsetHours"], c.tzOffsetHours, -12, 14);
     if (d["hostname"].is<const char*>() && d["hostname"].as<const char*>()[0]) copyStr(c.hostname, sizeof(c.hostname), d["hostname"]);
 
-    // Credentials and secrets: an empty string never erases anything (a form that failed to
-    // load sends empty fields). Erasing is explicit: "wifiForget" / "tgForget".
-    const char* ssid  = d["wifiSsid"].as<const char*>();
-    const char* pass  = d["wifiPass"].as<const char*>();
-    const char* token = d["tgToken"].as<const char*>();
-    const char* chat  = d["tgChatId"].as<const char*>();
+    // Credentials: an empty string never erases anything (a form that failed to load sends
+    // empty fields). Erasing is explicit: "wifiForget".
+    const char* ssid = d["wifiSsid"].as<const char*>();
+    const char* pass = d["wifiPass"].as<const char*>();
     if (d["wifiForget"] | false) {
       c.wifiSsid[0] = 0;
       c.wifiPass[0] = 0;
@@ -433,18 +408,10 @@ void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, BleHi
       if (pass != nullptr && strcmp(pass, MASK) != 0 && (pass[0] != 0 || newSsid)) copyStr(c.wifiPass, sizeof(c.wifiPass), d["wifiPass"]);
       if (newSsid) copyStr(c.wifiSsid, sizeof(c.wifiSsid), d["wifiSsid"]);
     }
-    if (d["tgForget"] | false) {
-      c.tgToken[0]  = 0;
-      c.tgChatId[0] = 0;
-    } else {
-      if (token != nullptr && token[0] != 0 && strcmp(token, MASK) != 0) copyStr(c.tgToken, sizeof(c.tgToken), d["tgToken"]);
-      if (chat != nullptr && chat[0] != 0) copyStr(c.tgChatId, sizeof(c.tgChatId), d["tgChatId"]);
-    }
 
     // Apply live what the other modules cache.
     if (!d["soundEnabled"].isNull()) audio_->setEnabled(c.soundEnabled);
     if (!d["volume"].isNull())       audio_->setVolume(c.volume);
-    if (!d["hidEnabled"].isNull())   hid_->setEnabled(c.hidEnabled);
     if (!d["filmMode"].isNull())     postCommand(CmdId::FilmMode, c.filmMode ? 1 : 0);
     if (!d["wheelsEnabled"].isNull()) motion_->setWheelsEnabled(c.wheelsEnabled);
     // Touch and cliff thresholds: the sensor task picks the changed values up by itself within
@@ -610,38 +577,6 @@ void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, BleHi
   s.on("/api/heading/reset", HTTP_POST, [this](AsyncWebServerRequest* req) {
     sensors_->resetHeading();
     sendOk(req, "Запомнил, где хозяин");
-  }, nullptr, collectBody);
-
-  // ---------------------------------------------------------------- BLE HID
-  s.on("/api/hid/pair", HTTP_POST, [this](AsyncWebServerRequest* req) {
-    JsonDocument d;
-    parseBody(req, d);
-    uint32_t ms = d["ms"] | PAIR_DEFAULT_MS;
-    if (ms > PAIR_MAX_MS) ms = PAIR_MAX_MS;
-    if (!cfg_->hidEnabled) {
-      cfg_->hidEnabled = true;
-      saveSettings(*cfg_);
-    }
-    hid_->setEnabled(true);
-    hid_->allowPairing(ms);
-    sendOk(req, "Ищи клавиатуру в Bluetooth");
-  }, nullptr, collectBody);
-
-  s.on("/api/hid/forget", HTTP_POST, [this](AsyncWebServerRequest* req) {
-    hid_->forgetBonds();
-    sendOk(req, "Сопряжения забыты");
-  }, nullptr, collectBody);
-
-  // ---------------------------------------------------------------- Telegram test (blocking → comms task)
-  s.on("/api/telegram/test", HTTP_POST, [this](AsyncWebServerRequest* req) {
-    if (!tg_->configured()) { sendErr(req, 409, "Telegram не настроен или выключен"); return; }
-    if (!wifi_->connected()) { sendErr(req, 409, "Нет Wi-Fi"); return; }
-    const bool queued = commsPostJob([](void* p) {
-      Telegram* t = static_cast<Telegram*>(p);
-      if (!t->sendNow(TG_TEST_TEXT)) log_w("panel: telegram test failed");
-    }, tg_);
-    if (queued) sendOk(req, "Отправляю, смотри в Telegram");
-    else sendErr(req, 503, "Занято, попробуй ещё раз");
   }, nullptr, collectBody);
 
   // ---------------------------------------------------------------- GET /api/sounds

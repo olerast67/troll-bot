@@ -24,7 +24,6 @@ The header holds status badges. They are visible on every tab.
 | Badge | What it shows |
 |---|---|
 | Wi-Fi | The address of the robot on the home network or the name of its access point. |
-| Keyboard | Off, not connected, waiting for pairing or connected. |
 | Time | The current hour or «Время неизвестно» (time unknown). Quiet hours depend on the time. |
 | Battery | The charge percentage and the word «зарядка» (charging). Without a battery it says «Батареи нет» (no battery). |
 | Filming | Appears when film mode is on. |
@@ -159,21 +158,15 @@ The settings are written to the memory of the robot with the Save button («Со
 | «Добрый после включения, мин» | Nice after power-on, min | 15 | 0-600 | At once. |
 | «Спать без хозяина через, мин» | Sleep without the owner after, min | 20 | 1-1440 | At once. |
 | «Глубокий сон без хозяина через, мин» | Deep sleep without the owner after, min | 180 | 0-10080, 0 turns deep sleep off | At once. |
-| «Разрешить проказы с клавиатурой» | Allow keyboard pranks | Off | | At once. |
-| «Писать в Telegram», «Токен бота», «Chat ID» | Write to Telegram, bot token, Chat ID | Off | | At once. |
 | «Сеть», «Пароль» | Wi-Fi network and password | Empty | | At once: the robot reconnects. |
 | «Имя в сети» | Host name | `troll` | Up to 31 characters | After a restart. |
 | «Край слева», «Край справа», «Край сзади» | Edge left, right, rear | 0 | 0-4095, 0 turns on auto-calibration | At once. With auto-calibration the fields keep the zeros, the thresholds in effect are on the Sensors tab. |
 | «Касание, % от покоя» | Touch, % of rest | 130 | 101-300 | At once. |
 
-The panel shows the saved Wi-Fi password and Telegram token as asterisks. An empty network, password, token or Chat ID field erases nothing on save. Separate buttons do the erasing.
+The panel shows the saved Wi-Fi password as asterisks. An empty network or password field erases nothing on save. The button «Забыть сеть» erases the network.
 
 | Button | Meaning | What it does |
 |---|---|---|
-| «Разрешить сопряжение 2 мин» | Allow pairing for 2 min | Opens the pairing window of the Bluetooth keyboard. |
-| «Забыть сопряжения» | Forget pairings | Removes all keyboard pairings. |
-| «Отправить тест» | Send test | Sends a test message to Telegram. |
-| «Удалить токен» | Delete token | Erases the token and the Chat ID. |
 | «Забыть сеть» | Forget network | Erases the Wi-Fi name and password. The robot stays with its own access point. |
 | «Сбросить обучение» | Reset learning | Erases the prank weights and run counters. |
 | «Перезагрузить» | Restart | Restarts the firmware. |
@@ -204,10 +197,10 @@ Every request passes HTTP Digest authentication: login `troll`, the device passw
 | Method and route | Request body | What it does |
 |---|---|---|
 | `GET /` | | The panel page. |
-| `GET /api/state` | | State, mood, prank list, Wi-Fi, keyboard, battery, version. |
+| `GET /api/state` | | State, mood, prank list, Wi-Fi, battery, version. |
 | `GET /api/sensors` | | Sensor readings. |
-| `GET /api/settings` | | Settings. The password and the token are replaced with `***`. |
-| `POST /api/settings` | Any settings fields | Changes the given fields and writes the settings to memory. Empty strings in `wifiSsid`, `wifiPass`, `tgToken`, `tgChatId` are skipped. `{"wifiForget":true}` erases the network, `{"tgForget":true}` erases the token and the Chat ID. |
+| `GET /api/settings` | | Settings. The Wi-Fi password is replaced with `***`. |
+| `POST /api/settings` | Any settings fields | Changes the given fields and writes the settings to memory. Empty strings in `wifiSsid` and `wifiPass` are skipped. `{"wifiForget":true}` erases the network. |
 | `POST /api/prank/run` | `{"name":"stare"}` | Starts a prank. A driving prank with the wheels off gives error 409. |
 | `POST /api/prank/stop` | | Stops the prank. |
 | `POST /api/cmd` | `{"id":"...","arg":0,"text":""}` | A command to the brain of the robot. The command list is in the next table. |
@@ -215,9 +208,6 @@ Every request passes HTTP Digest authentication: login `troll`, the device passw
 | `POST /api/calibrate/cliff` | | Queues a calibration of the cliff sensors. A second later the result is in the `calNote` field of `GET /api/sensors`. |
 | `POST /api/calibrate/touch` | | Queues a calibration of the pads. The result is in the same field. |
 | `POST /api/heading/reset` | | Resets the heading to zero. |
-| `POST /api/hid/pair` | `{"ms":120000}` | Opens the pairing window. The largest value is 600000. |
-| `POST /api/hid/forget` | | Removes the pairings. |
-| `POST /api/telegram/test` | | Sends a test message. |
 | `GET /api/sounds` | | The sound list with number, name and a flag that tells whether the wav file exists. |
 | `POST /api/reboot` | | Restarts the robot. |
 | `POST /update` | File in the form field `file` | Uploads the firmware. |
@@ -306,12 +296,12 @@ Sounds 1 to 8 are played only by the buzzer. For sounds 9 to 21 the firmware loo
 | 6 | `TouchNoseRelease` | 20 | `Loud` | 34 | `BatteryCritical` |
 | 7 | `TouchHeadLong` | 21 | `Talking` | 35 | `ChargerConnected` |
 | 8 | `Shake` | 22 | `Silence` | 36 | `ChargerRemoved` |
-| 9 | `FreeFall` | 23 | `OwnerArrived` | 37 | `HidConnected` |
-| 10 | `Landed` | 24 | `OwnerLeft` | 38 | `HidDisconnected` |
-| 11 | `Flipped` | 25 | `OwnerNear` | 39 | `WifiUp` |
-| 12 | `Upright` | 26 | `OwnerFar` | 40 | `WifiDown` |
-| 13 | `Lifted` | 27 | `OwnerLeaningIn` | 41 | `TimeSynced` |
-| 14 | `PutDown` | 28 | `OwnerLeanedBack` | 42 | `Tick1s` |
+| 9 | `FreeFall` | 23 | `OwnerArrived` | 37 | `WifiUp` |
+| 10 | `Landed` | 24 | `OwnerLeft` | 38 | `WifiDown` |
+| 11 | `Flipped` | 25 | `OwnerNear` | 39 | `TimeSynced` |
+| 12 | `Upright` | 26 | `OwnerFar` | 40 | `Tick1s` |
+| 13 | `Lifted` | 27 | `OwnerLeaningIn` | | |
+| 14 | `PutDown` | 28 | `OwnerLeanedBack` | | |
 
 The numbers come from the enumerations in `src/core/types.h`. If an enumeration changes, the numbers shift.
 

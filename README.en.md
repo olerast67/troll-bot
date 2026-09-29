@@ -35,13 +35,9 @@ The robot stands on the desk and watches the owner. It has four mood scales: bor
 | `mimic` | While the owner speaks, flaps its jaw and mumbles. | Microphone, jaw |
 | `fake_notif` | Plays a phone notification sound in silence. | Speaker or buzzer |
 | `sneak` | While the owner is away, moves to another place, turns to the owner's chair and freezes. | Wheels, cliff sensors |
-| `capslock` | Over Bluetooth presses Caps Lock, turns the volume down or shifts the mouse by 2 pixels. | Paired keyboard |
-| `telegram` | Sends the owner a message in Telegram. | Telegram, Wi-Fi |
 | `no_off` | Refuses to switch off from the fake button in three different ways. | BOOT button |
 
 Besides pranks there are reflexes: the robot answers petting, shaking, lifting, a fall, a flip, a shout and a clap. The pranks step by step and the reflex table are in [docs/en/pranks.md](docs/en/pranks.md).
-
-The Bluetooth keyboard is called `Wireless Keyboard`. It is off by default. Only the owner can connect it, from the web panel, and it can press six actions from a fixed list. The robot cannot type text.
 
 ## How it learns
 

@@ -6,7 +6,7 @@
 //   brain     50 Hz  core 1  events + snapshot → decisions
 //   face      30 fps core 1  renders the eyes
 //   audio            core 0  buzzer sequences, wav streaming
-//   comms            core 0  Wi-Fi, OTA, Telegram, BLE housekeeping
+//   comms            core 0  Wi-Fi, OTA, connectivity events
 #include <Arduino.h>
 #include <Wire.h>
 #include <LittleFS.h>
@@ -30,8 +30,6 @@
 #include "web/settings_store.h"
 #include "web/wifi_mgr.h"
 #include "web/panel.h"
-#include "web/telegram.h"
-#include "web/ble_hid.h"
 #include "web/comms.h"
 #include "web/ota.h"
 
@@ -49,8 +47,6 @@ static Speaker          speaker;
 static AudioEngine      audio;
 static Power            power;
 static WifiManager      wifi;
-static Telegram         telegram;
-static BleHid           bleHid;
 static Comms            comms;
 static WebPanel         panel;
 
@@ -63,8 +59,9 @@ static constexpr float    kProbeCriticalHystV = 0.10f;   // same release step as
 
 static uint32_t rngSource() { return esp_random(); }
 
-// The brain asked for deep sleep. The goodbye (sound, Telegram line) may still be on its way
-// out: wait for it, but not for ever, then park the body and sleep. Returns only while waiting.
+// The brain asked for deep sleep. The goodbye sound may still be playing and a firmware update
+// may be running: wait for them, but not for ever, then park the body and sleep. Returns only
+// while waiting.
 static void deepSleepWhenParked(uint32_t now) {
   static uint32_t since = 0;
   if (since == 0) since = now ? now : 1;
@@ -210,11 +207,8 @@ void setup() {
   motion.setInhibit(otaInProgress);   // no driving while flash is being written
 
   wifi.begin(settings);
-  telegram.begin(settings);
-  bleHid.begin(BLE_DEVICE_NAME);
-  bleHid.setEnabled(settings.hidEnabled);
-  comms.begin(settings, wifi, telegram, bleHid);
-  panel.begin(settings, sensors, wifi, bleHid, telegram, audio, motion, store);
+  comms.begin(settings, wifi);
+  panel.begin(settings, sensors, wifi, audio, motion, store);
 
   registerAllPranks(brain);
   brain.begin(millis(), byTimer);   // a timer wake is not "somebody switched me on"
