@@ -24,6 +24,9 @@ class Comms : public IComms {
   uint8_t localHour() const override;
   bool wifiUp() const override;
 
+  // Nothing is on its way out (Telegram). main.cpp waits for this before deep sleep. Any task.
+  bool idle() const;
+
  private:
   static void taskEntry(void* self);
   void loop();

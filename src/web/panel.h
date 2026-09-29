@@ -19,6 +19,11 @@
 //   GET  /api/sounds               list of Sound names + whether a wav exists
 //   POST /api/reboot
 //   POST /update, /updatefs        OTA (see ota.h)
+//
+// Every route asks for HTTP digest authentication: user PANEL_USER, password devicePassword()
+// (settings_store.h). Every request other than GET must carry the header "X-Troll: 1".
+// POST /api/settings never erases credentials with an empty string; {"wifiForget":true} and
+// {"tgForget":true} do that explicitly.
 #include <Arduino.h>
 #include "config.h"
 #include "core/types.h"

@@ -1,174 +1,155 @@
 # Troll Bot
 
-A desk robot with one job: annoying its owner. It pushes things off the desk, beeps at random, plays dead, refuses to switch off, turns away when you pet it, and learns which of these gets to you the most. Everyone builds cute robots. This one is a cat in a robot body.
-
-Built from cheap Aliexpress modules and whatever was in the drawer. The brain is an ESP32-S3 N16R8. The firmware is tested on me: I share a desk with it.
-
 [Русская версия](README.md)
+
+Troll Bot is a desk robot that annoys its owner. It pushes things off the desk, beeps at random times, plays dead, refuses to switch off, turns away when petted, and remembers which prank gets a reaction more often. The robot is built from ready-made modules around an ESP32-S3 board. The firmware is written in C++ for PlatformIO. Project author: olerast.
+
+![ESP32-S3](https://img.shields.io/badge/platform-ESP32--S3-blue) ![PlatformIO](https://img.shields.io/badge/build-PlatformIO-orange) [![GPL-3.0](https://img.shields.io/badge/firmware-GPL--3.0-green)](LICENSE) [![CERN-OHL-S-2.0](https://img.shields.io/badge/hardware-CERN--OHL--S--2.0-green)](hardware/LICENSE)
+
+## Status
+
+| Part of the project | State |
+|---|---|
+| Firmware | Written and compiles. Version 0.1.0. |
+| First robot | Being assembled. |
+| Testing on hardware | Not done yet. |
+| Board schematic and enclosure models | Not published. |
+
+Nothing in the repository has been tested on an assembled robot yet. When you build one, expect to tune the sensor thresholds and the servo limits. What to change and where is described in [docs/en/first-boot.md](docs/en/first-boot.md).
 
 ## What it does
 
-The robot sits on the desk and waits. It knows where you sit. It keeps four moods (boredom, grudge, boldness, fatigue) that shift with whatever happens to it. When boredom is high and you are around, it picks a prank, takes a beat (squints, glances at you, snickers) and does the thing. Then it watches you for 20 seconds: touch, shake, lift, shout, clap, leaning in, poking the button. Any reaction makes that prank more likely next time. Silence makes it rarer. Weights and grudge survive a reboot.
+The robot stands on the desk and watches the owner. It has four mood scales: boredom, grudge, boldness and fatigue. When the time comes, it picks a prank, looks at the owner with a squint for 1-3 seconds and performs it. There are no pranks in the first 15 minutes after power-on.
 
-For the first 15 minutes after power-up it is sweet. That is part of the joke.
-
-| Prank | What it does | Needs | Toxicity |
-|---|---|---|---|
-| `cat_mug` | Drives to the desk edge, finds the mug, looks you in the eye and pushes it off with its paw | wheels, ToF | 2 |
-| `smoke_det` | Chirps once every one to three minutes like a smoke detector with a dying battery, face perfectly innocent. Goes quiet when you come looking | | 1 |
-| `near_rhythm` | Beeps exactly once a minute, ten times, skips the eleventh. You wait. Half a minute later it beeps | | 1 |
-| `phone_vib` | Buzzes its wheels against the desk like a phone on vibrate | wheels | 1 |
-| `play_dead` | Screen off, servos limp, for up to eight minutes. Lean in to check: flash, scream, bite, evil laugh | ToF (or touch) | 2 |
-| `edge_peek` | Hangs its nose over the desk edge and stares at you suspiciously for a long time. Then backs off, smug | wheels | 1 |
-| `stare` | Just stares. For a minute. Without blinking. Then looks away and sighs | | 1 |
-| `dodge` | Reach for it: it jumps back and blows a raspberry. Up to five times | wheels, ToF | 1 |
-| `echo` | Clap twice: half a second later it beeps twice. Shout: it goes bla-bla | mic | 1 |
-| `mimic` | While you talk, its jaw flaps and it mumbles until you stop | mic | 1 |
-| `fake_notif` | When the room is quiet and you sit still, a phone notification ding. Innocent face | | 1 |
-| `sneak` | While you are away it drives somewhere else, turns back toward your chair and freezes | wheels | 2 |
-| `capslock` | Over Bluetooth: toggles Caps Lock, turns the volume down, jiggles the mouse. One to three times in five minutes | pairing | 2 |
-| `telegram` | Sends you a passive-aggressive Telegram message. Sometimes about how long you were gone | Telegram | 1 |
-| `no_off` | Press the power button: "seriously?". Second press: goes dark for two seconds, comes back smirking. Third: goes dark, one beep and an evil grin 40 seconds later | button | |
-
-On top of the pranks there are reflexes. Pet its head: pleased. Pet longer than three seconds: turns away and snorts, or bites if it holds a grudge. Touch its back: shivers and flicks its tail. Shake it: dizzy, then thirty to ninety seconds of sulking. Drop it: screams in mid-air, lies dead after landing until you touch it. Lift it: angry, spins its wheels in the air. Flip it: flails and sounds an alarm. Shout at it: smirks. You arrive: it pointedly looks away. You leave: it gets bored and falls asleep after 20 minutes.
-
-## Hardware
-
-Board: ESP32-S3-DevKitC-1 N16R8 (16 MB flash, 8 MB PSRAM). Every pin and threshold is in `src/config.h`.
-
-Required:
-
-| Module | Role |
-|---|---|
-| ESP32-S3-DevKitC-1 N16R8 | brain, Wi-Fi, Bluetooth, BOOT button as the fake power button |
-| 128×128 SPI display, ST7735S 1.44" (or SSD1351 1.5" OLED via a build flag) | the face |
-| MPU6050 | fall, shake, flip, lift, heading from the gyro |
-| Passive buzzer + NPN transistor | beeps, smoke-detector chirp, fallback for every sound |
-| Three copper-tape pads | touch: head, back, nose |
-| 1S LiPo with protection, TP4056 charger, 5 V 3 A boost | power, see [hardware/WIRING.md](hardware/WIRING.md) |
-| 100k/100k divider | battery monitoring |
-
-Optional (the robot runs without them, it just loses some pranks):
-
-| Module | What it adds | Without it |
+| Prank | What happens | What it needs |
 |---|---|---|
-| PCA9685 + 6 servos SG90/MG90S | head, paw, jaw, two ears, tail | only the face on the screen, no paw, no body language. Boring |
-| 2× N20 motor + DRV8833 | wheels | no driving pranks; turn "wheels" off in settings |
-| 3× TCRT5000 | desk edge under the front corners and at the rear, lift detection | mandatory if you have wheels |
-| VL53L0X | object in front of the paw, an approaching hand, a face leaning in | no `cat_mug`, no `dodge`, `play_dead` scares by touch only |
-| MAX4466 | claps, shouting, talking, silence in the room | no `echo`, no `mimic`, no reaction to shouting |
-| MAX98357A + 4–8 Ω speaker | scream, laugh, sigh, fart and the other wavs | the same, on the buzzer |
-| LD2410C radar | whether you are in the room and how far, even sitting still | presence from touch and sound in the last 5 minutes |
+| `cat_mug` | Drives to the desk edge, finds a mug, looks at the owner and pushes the mug off with its paw. | Wheels, cliff sensors, rangefinder, paw |
+| `smoke_det` | Every 1-3 minutes makes the short chirp of a smoke detector. Goes silent when the owner comes close. | Buzzer |
+| `near_rhythm` | Beeps once a minute ten times, skips the eleventh beep, and beeps once more half a minute later. | Buzzer |
+| `phone_vib` | Jerks its wheels to imitate a phone on vibrate. | Wheels |
+| `play_dead` | Goes dark and limp for up to 8 minutes. When the owner leans in, it fires a flash, a scream and a laugh. | Rangefinder or touch pads |
+| `edge_peek` | Hangs its nose over the desk edge and looks at the owner suspiciously for 10-20 seconds. | Wheels, cliff sensors |
+| `stare` | Looks at the owner for 40-90 seconds without blinking. Then turns away and sighs. | Head servo |
+| `dodge` | Backs away from a reaching hand and mocks. Up to five times per prank. | Wheels, rangefinder |
+| `echo` | Answers claps with the same number of beeps, and answers a shout with "bla-bla". | Microphone |
+| `mimic` | While the owner speaks, flaps its jaw and mumbles. | Microphone, jaw |
+| `fake_notif` | Plays a phone notification sound in silence. | Speaker or buzzer |
+| `sneak` | While the owner is away, moves to another place, turns to the owner's chair and freezes. | Wheels, cliff sensors |
+| `capslock` | Over Bluetooth presses Caps Lock, turns the volume down or shifts the mouse by 2 pixels. | Paired keyboard |
+| `telegram` | Sends the owner a message in Telegram. | Telegram, Wi-Fi |
+| `no_off` | Refuses to switch off from the fake button in three different ways. | BOOT button |
 
-Wi-Fi and Bluetooth are on the board: web panel, time for quiet hours, Telegram, over-the-air updates, the keyboard.
+Besides pranks there are reflexes: the robot answers petting, shaking, lifting, a fall, a flip, a shout and a clap. The pranks step by step and the reflex table are in [docs/en/pranks.md](docs/en/pranks.md).
 
-## Wiring
-
-In short: everything on I2C (pins 8/9) except the display (SPI 40/41/42/39/38), the motors (15–18), the buzzer (2), the speaker (I2S 13/14/48) and the radar (UART 21/47). Cliff sensors on ADC 4/5/6, mic on 7, battery on 1, touch pads on 10/11/12. The full table per module, the power scheme, mechanical notes and a first power-up checklist: [hardware/WIRING.md](hardware/WIRING.md).
-
-Two rules I broke and regretted: the servos get their own 5 V rail with a 470–1000 µF capacitor, never the board's 5V pin; every module shares one ground.
-
-## Build and flash
-
-You need Python 3 and PlatformIO. The platform is pioarduino (Arduino-ESP32 3.x); libraries download on the first build.
-
-```
-pip install platformio
-git clone <repository url> troll_bot
-cd troll_bot
-python tools/gen_sounds.py      # synthesises data/sounds/*.wav, they are not in the repo
-pio run                         # build
-pio run -t upload               # flash over USB
-pio run -t uploadfs             # upload the sounds to LittleFS
-pio device monitor              # log, 115200
-```
-
-Plug into the connector labelled USB (the native S3 port, the console lives there). If the board is not found during upload: hold BOOT, press RESET, release BOOT, run `upload` again.
-
-You can replace the sounds with your own: 16 kHz, mono, 16-bit PCM, same file names in `data/sounds/`, then `uploadfs` again. A missing file falls back to the buzzer.
-
-SSD1351 OLED instead of the TFT: in `platformio.ini` replace `-DTROLL_PANEL_ST7735=1` with `-DTROLL_PANEL_SSD1351=1`.
-
-### First boot
-
-1. Put the robot on the desk, facing you, and leave it alone for a second. It calibrates the gyro and samples what the desk looks like under the cliff sensors. Your direction becomes heading zero: whenever a prank says "turn to the owner", that is where it turns.
-2. The robot brings up an access point `TROLL-xxxx` (xxxx: four characters from the board's MAC address). Password: `trolltroll`, set in `config.h` as `AP_PASSWORD`.
-3. Open `http://192.168.4.1`, the settings tab, enter your Wi-Fi, save. From then on the robot is at `http://troll.local` (the name is changed in the same place).
-4. Set toxicity, quiet hours, time zone, sound and wheels there as well.
-
-Later updates over the air: `pio run -e esp32s3_ota -t upload`, or upload the firmware file in the update tab. Flash layout: two 4 MB firmware slots plus 7.9 MB for sounds.
-
-## Web panel and film mode
-
-One page, dark, phone-first, refreshes once a second.
-
-- State: which mode it is in, four mood bars, what it is doing now, when the next prank is due.
-- Pranks: the list with a "how much this annoys you" bar, run count, a "Run" button on each and "Stop".
-- Film mode: a button for every expression, gesture, sound and maneuver, plus a drive pad. While it is on, the robot ignores the honeymoon, quiet hours and cooldowns, and cuts the long waits inside pranks to half a second. It exists for shooting videos and testing hardware without waiting half an hour.
-- Sensors: live readings of everything connected. The first place to look when something is off.
-- Settings: toxicity, quiet hours, sound, wheels, keyboard with an "Allow pairing 2 min" button, Telegram (token, chat id, "Test"), Wi-Fi, hostname, time zone, cliff and touch calibration, heading reset ("the owner is where I am facing"), reset learning, reboot.
-- Update: firmware and filesystem upload from the browser.
-
-The panel has no password. It is your home network; do not expose it to the internet.
-
-## Toxicity and quiet hours
-
-Toxicity is one dial, 0–3.
-
-| Level | Mean interval between pranks | What is allowed |
-|---|---|---|
-| 0 | never | reflexes and the face only |
-| 1 | 30 minutes | harmless: beeps, staring, echo, notification |
-| 2 (default) | 10 minutes | plus the mug, play dead, sneaking, the keyboard |
-| 3 | 4 minutes | the same, often |
-
-The interval is not fixed: the actual wait is drawn from an exponential distribution around the mean, so you cannot get used to it. Boredom shortens it, fatigue after a big prank stretches it. It never does the same prank twice in a row.
-
-Quiet hours: 23:00 to 08:00 local time by default (time zone in settings, time from NTP over Wi-Fi). Noisy pranks are skipped in that window; silent ones (staring, nose over the edge, sneaking, keyboard, Telegram) still run. Without a valid time there are no quiet hours.
-
-Honeymoon: no pranks for the first 15 minutes after power-up. Long enough for the guest you are showing it to to say "how cute".
+The Bluetooth keyboard is called `Wireless Keyboard`. It is off by default. Only the owner can connect it, from the web panel, and it can press six actions from a fixed list. The robot cannot type text.
 
 ## How it learns
 
-Every prank is an arm of a multi-armed bandit. It has a weight `learned` from 0 to 1, starting at 0.5. After a run the robot watches for a reaction (20 seconds normally, longer for the slow pranks). Reaction: `learned += 0.15 × (1 − learned)`. None: `learned −= 0.15 × learned`. When picking the next prank, each one's chance is its current desire (which depends on mood) times `0.2 + learned`, then a roulette wheel. The weight never reaches zero: even an unpopular prank gets retried now and then.
+Each prank has a weight from 0 to 1. At the start it is 0.5. From the start of a prank the robot watches the owner. The watch time depends on the prank and lasts from 20 seconds to 30 minutes. A touch, a shake, a lift, a bump, a shout, a clap, leaning towards the robot and a press of the fake button count as a reaction. After a reaction the weight grows, without one it falls. The chance of a prank at the next choice is proportional to its weight and to the mood of the robot.
 
-Weights, run counts and mood live in NVS, saved every five minutes and before sleep. "Reset learning" in the panel wipes them.
+The weights, the run counters and the mood are stored in the memory of the robot and survive a restart.
 
-Mood matters too. Boredom grows while you are around and not touching it. Grudge grows with shakes, lifts, bumps and the fake button and decays at 0.02 per second, so it holds a grudge for a long time. Boldness rises when a prank worked and drops when it did not. Fatigue jumps after driving pranks, and it rests.
+## What you need to build it
 
-## Safety notes
+The full list with quantities and buying advice is in [docs/en/bom.md](docs/en/bom.md).
 
-Cliff sensors. The TCRT5000 is bad at glass and matte black surfaces. Calibration happens automatically at boot on whatever desk it stands on; move it to another desk and recalibrate from the panel. Do the first drives on a desk with a pillow on the floor and a hand ready. Not sure: turn the wheels off in settings, everything else keeps working.
+| Group | Contents |
+|---|---|
+| Required | ESP32-S3-DevKitC-1 N16R8 board, 1.44 inch ST7735S 128x128 display, MPU6050 sensor, passive buzzer with a transistor, copper tape for three touch pads. |
+| Power | LiPo 1S battery with protection, TP4056 charger module, 5 V 3 A boost converter, 470-1000 uF capacitor, Schottky diode, switch. |
+| Servos | PCA9685 board and six SG90 or MG90S servos. |
+| Drive train | Two N20 motors, DRV8833 driver, three TCRT5000 cliff sensors. |
+| Sensors | VL53L0X rangefinder, MAX4466 microphone, LD2410C radar. |
+| Sound | MAX98357A amplifier and a speaker. |
 
-Power. Servos and motors pull inrush current; on the board's 5V pin the voltage sags and the ESP reboots. A separate 3 A boost, a 470–1000 µF capacitor at the PCA9685 input, one common ground. LiPo only with a protection board; do not leave it charging unattended. The real switch hides on the bottom, the button on top is fake.
+Without the modules from the last four rows the robot works but loses some of the pranks. There are no enclosure models in the repository yet.
 
-The paw. It really pushes things off. A mug of coffee next to a laptop is a bad idea. I tested with an empty mug over a carpet.
+## Quick start
 
-Bluetooth keyboard. The robot shows up as `Logitech K380` in the device list. Off by default. Pairing is manual only: a button in the panel opens a two-minute window, after that the robot accepts no new hosts. The firmware can only press Caps Lock, Scroll Lock, volume, mute and nudge the mouse by two pixels; it cannot type text by design, there are no other keys in the code. Still, do not enable it on a work computer with someone else's data.
+1. Buy the modules from the list in [docs/en/bom.md](docs/en/bom.md).
+2. Install Python and PlatformIO, and download the code into a short path like `C:\troll_bot`. The steps for Windows are in [docs/en/flashing.md](docs/en/flashing.md).
+3. Flash the board before you assemble the robot. Type the commands in PowerShell or cmd.
 
-Telegram. The bot token is stored in NVS in plain text. Make a separate bot for the robot.
+   ```
+   pip install platformio
+   git clone https://github.com/olerast67/troll-bot.git C:\troll_bot
+   cd C:\troll_bot
+   python tools/gen_sounds.py
+   pio run -t upload
+   pio run -t uploadfs
+   pio device monitor
+   ```
 
-The brain never blocks: if a module is missing, the robot logs it once and carries on without that part. No ToF: no mug. No radar: presence from touch and sound.
+4. Connect the modules one at a time in the order from [docs/en/first-boot.md](docs/en/first-boot.md). The connection tables are in [docs/en/wiring.md](docs/en/wiring.md). The wheels are connected last.
+5. Connect to the Wi-Fi network `TROLL-xxxx` and open `http://192.168.4.1`. The robot shows the network password on its screen and prints it in the log in the line `settings: device password`. The panel login is `troll`, the password is the same. Enter your home network in the settings.
+6. Calibrate the cliff sensors and the touch pads, check the servos and the direction of the motors.
+7. Choose the toxicity level and the quiet hours.
+8. Put the robot on the desk facing you and switch it on. It behaves well for the first 15 minutes.
 
-## Adding a prank
+If something goes wrong, open [docs/en/troubleshooting.md](docs/en/troubleshooting.md).
 
-One file `src/pranks/<name>.cpp`, a class derived from `Prank`, a state machine on `Timer`, no `delay`, no Arduino, `abort()` puts the body back in order. Declare it in `pranks.h`, add a line to `registry.cpp` and a row to the table in `ARCHITECTURE.md`. Details with an example: [CONTRIBUTING.md](CONTRIBUTING.md).
+## Safety
 
-## Layout
+1. The paw pushes objects off the desk. Do not put dishes with liquid or fragile things next to the robot.
+2. Do the first drives with a pillow on the floor by the desk and keep your hand close. The cliff sensors see black matte and glass desks poorly.
+3. The servos and motors are powered from a separate 5 V rail. Do not power them from the 5V pin of the board.
+4. The LiPo battery must have a protection board. Do not leave it charging unattended.
+5. The web panel, the access point and the update over Wi-Fi are protected by the device password. The connection is not encrypted. Connect the robot only to a home network.
 
-```
-src/config.h        pins and constants
-src/core/           brain and contracts, pure C++, builds on the PC for tests
-src/pranks/         one file per prank
-src/hal/            sensors, motors, servos, face, sound, sleep
-src/web/            Wi-Fi, panel, OTA, Telegram, BLE keyboard
-tools/gen_sounds.py sound synthesis
-hardware/WIRING.md  wiring
-ARCHITECTURE.md     how it all works, behaviour point by point
-```
+## Web panel and film mode
 
-Brain and prank tests run on the computer without a board: `pio test -e native`.
+The robot serves one control page at `http://troll.local`. It has six tabs: state, pranks, filming, sensors, settings, update. The panel is in Russian.
 
-## Licence
+Film mode is for videos and for checking the hardware. In it the honeymoon, the quiet hours and the cooldowns between pranks do not apply, and the pauses inside pranks are cut to 0.5 seconds. Each face, gesture, sound and maneuver is started with its own button.
 
-MIT, see [LICENSE](LICENSE). The sounds are synthesised by a script; there are no third-party recordings in the project. If the robot pushed your mug off, it is your mug.
+The tabs and the JSON API table are described in [docs/en/web-panel.md](docs/en/web-panel.md).
+
+## Documentation
+
+| File | What is in it |
+|---|---|
+| [docs/en/bom.md](docs/en/bom.md) | What to buy: modules, power, consumables, tools. |
+| [docs/en/wiring.md](docs/en/wiring.md) | How to wire it: power scheme, buses, pin tables, placement in the enclosure. |
+| [docs/en/flashing.md](docs/en/flashing.md) | How to flash from scratch on Windows and how to update over Wi-Fi. |
+| [docs/en/first-boot.md](docs/en/first-boot.md) | First power-up step by step and calibration. |
+| [docs/en/pranks.md](docs/en/pranks.md) | Character, mood, prank choice, learning, every prank and reflex. |
+| [docs/en/web-panel.md](docs/en/web-panel.md) | Web panel, film mode, JSON API. |
+| [docs/en/troubleshooting.md](docs/en/troubleshooting.md) | Problems by module. |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | How the firmware is built. |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Rules for code and new pranks. |
+| [TRADEMARKS.md](TRADEMARKS.md) | Rules for using the name and the character. |
+| [hardware/README.md](hardware/README.md) | Folder for board schematics and enclosure models. |
+
+## Support the project
+
+The project is open and free. You can support the author on two platforms.
+
+| Platform | Link |
+|---|---|
+| Boosty | https://boosty.to/olerast/donate |
+| Patreon | https://www.patreon.com/cw/_olerast |
+
+## Licences and name
+
+| What | Licence |
+|---|---|
+| Firmware, tests, scripts: `src/`, `test/`, `tools/` | [GPL-3.0](LICENSE) |
+| Schematics, boards, enclosure models: `hardware/` | [CERN-OHL-S-2.0](hardware/LICENSE) |
+| Documentation: `README`, `docs/` | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+
+Anyone may build the robot, change the firmware and sell their own builds under their own name. Modified code and modified designs are published under the same licences.
+
+The name olerast, the name Troll Bot and the character of the robot are not covered by these licences. You may not sell your robot under the name Troll Bot or olerast without permission from the author. Details are in [TRADEMARKS.md](TRADEMARKS.md).
+
+The sounds of the robot are synthesised by the script `tools/gen_sounds.py`. There are no third-party recordings in the project.
+
+## How to add your own prank
+
+A prank is one file in `src/pranks/`. It is a class derived from `Prank`: a state machine on timers, without `delay()` and without Arduino calls. You add a prank in four steps.
+
+1. Declare the class in `src/pranks/pranks.h`.
+2. Write the implementation in `src/pranks/name.cpp`.
+3. Add the object to `src/pranks/registry.cpp`.
+4. Check the prank with the host tests using `pio test -e native`.
+
+The rules, a sample prank and the pull request requirements are in [CONTRIBUTING.md](CONTRIBUTING.md).

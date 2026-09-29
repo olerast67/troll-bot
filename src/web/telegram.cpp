@@ -30,6 +30,12 @@ bool Telegram::configured() const {
   return cfg_ != nullptr && cfg_->telegramEnabled && cfg_->tgToken[0] != 0 && cfg_->tgChatId[0] != 0;
 }
 
+bool Telegram::busy() const {
+  if (sending_) return true;
+  if (q_ == nullptr || !configured() || WiFi.status() != WL_CONNECTED) return false;
+  return uxQueueMessagesWaiting(q_) > 0;
+}
+
 bool Telegram::enqueue(const char* utf8) {
   if (!configured() || q_ == nullptr || utf8 == nullptr || utf8[0] == 0) return false;
   Msg m;
@@ -53,8 +59,9 @@ void Telegram::loop() {
   const uint32_t now = millis();
   if (lastSendAt_ != 0 && elapsed(now, lastSendAt_) < RATE_LIMIT_MS) return;
   Msg m;
-  if (xQueueReceive(q_, &m, 0) != pdTRUE) return;
-  sendNow(m.text);
+  sending_ = true;                       // set before the queue empties: busy() never reads "idle" in between
+  if (xQueueReceive(q_, &m, 0) == pdTRUE) sendNow(m.text);
+  sending_ = false;
 }
 
 bool Telegram::sendNow(const char* utf8) {
@@ -86,6 +93,9 @@ bool Telegram::sendNow(const char* utf8) {
 
   WiFiClientSecure client;
   client.setInsecure();    // no CA bundle on board; the message is not a secret anyway
+  // Seconds. The core's default is 120 s, which would freeze the comms task on a network that
+  // accepts the TCP connection and then stalls the TLS handshake.
+  client.setHandshakeTimeout(SEND_TIMEOUT_MS / 1000);
   HTTPClient https;
   https.setConnectTimeout(SEND_TIMEOUT_MS);
   https.setTimeout(SEND_TIMEOUT_MS);

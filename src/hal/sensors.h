@@ -14,23 +14,47 @@
 
 namespace troll {
 
+// Things inside the shell that the microphone hears. The wheels are reported by setMotorsBusy().
+enum class NoiseSource : uint8_t { Audio = 0, Servos, _Count };
+
 class SensorHub {
  public:
-  // Initialises every driver, calibrates the gyro and (if thresholds are 0) the cliff sensors.
-  // Blocking ~1 s. Robot must stand still on the desk, facing the owner.
-  // Returns false only if the IMU is missing (the robot is blind without it).
+  // Initialises every driver. The power switch is on the bottom, so at power-on the robot is in
+  // somebody's hand: with an IMU this waits (a few seconds at most) until the robot rests on the
+  // desk, then calibrates the gyro and the automatic (threshold 0) cliff sensors. If the robot
+  // does not come to rest in time the calibrations are made up for by the sensor task at the
+  // first rest; until then the uncalibrated cliff sensors report an edge (wheels blocked).
+  // Blocking 1..8 s. Returns false only if the IMU is missing (the robot is blind without it).
   bool begin(Settings& cfg);
   void startTask();
 
   SensorSnapshot snapshot() const;      // thread-safe copy, any task
-  void setMotorsBusy(bool b);           // motion task → shake detector ignores our own driving
-  void calibrateCliff();                // blocking, robot on the desk
-  void recalibrateTouch();              // blocking
+  void setMotorsBusy(bool b);           // motion task → detectors ignore our own driving
+  // Audio / motion tasks: the robot is making noise itself. While any source is on (and a
+  // moment after) the microphone is muted: no Clap / Loud / Talking, envelope and peak read 0.
+  void setSelfNoise(NoiseSource src, bool on);
+  // Blocking, robot on the desk. The accepted thresholds are written to Settings::cliffThreshold
+  // (the caller persists them); a rejected sensor gets 0 there = automatic.
+  // Both calibrations are refused (false, nothing measured) while the wheels turn: they would
+  // sample a moving robot and stall the sensor task the cliff guard depends on.
+  bool calibrateCliff();
+  bool recalibrateTouch();              // blocking
+  // Parks the sensor task for good. Only for main.cpp right before deep sleep, so that nobody
+  // else reads the touch pads while Power arms the wake threshold.
+  void stopTask();
   void resetHeading();                  // "the owner is where I am facing now"
 
   bool imuOk() const { return imu_.ok(); }
   bool tofOk() const { return tof_.ok(); }
   bool radarOk() const { return radar_.ok(); }
+  // Thresholds in use right now (Settings::cliffThreshold holds the user's choice, 0 = automatic).
+  // 0 = that sensor has no valid threshold and reports an edge.
+  uint16_t cliffThresholdNow(uint8_t i) const { return cliff_.threshold(i); }
+  // The cliff sensors cannot be trusted: one is not calibrated, or all three see "void" while
+  // the robot plainly rests on something. The wheels are blocked by the cliff flags; "lifted"
+  // is not reported. Fix: put the robot on the desk and calibrate the edge sensors.
+  bool cliffFault() const { return restFault_ || !cliff_.allCalibrated(); }
+  bool batteryPresent() const { return batt_.present(); }
   CliffSensors& cliff() { return cliff_; }
   TouchPads&    touch() { return touch_; }
 
@@ -40,11 +64,16 @@ class SensorHub {
   void fuse(uint32_t now, float dtS);
   void detectEvents(uint32_t now);
   bool serviceRequests();               // calibration requests from other tasks; true if it blocked
-  void storeCliffThresholds();          // computed thresholds → cfg_->cliffThreshold
+  void storeCliffThresholds();          // accepted thresholds → cfg_->cliffThreshold
   void publish();                       // snap_ → shared_ under mux_
+  bool imuQuiet(const ImuSample& s, uint32_t now);   // stillness that does not depend on the gyro bias
+  bool waitForRest(uint32_t timeoutMs);           // begin() only, blocking
+  void applySettings();                 // picks up touch / cliff settings changed by the panel
+  bool autoCalibrateCliff(uint32_t now);          // true if it blocked
 
   TaskHandle_t  taskHandle_ = nullptr;
   volatile bool cliffCalReq_ = false, touchCalReq_ = false, headingResetReq_ = false;
+  volatile bool calRefused_ = false, stopReq_ = false, stopped_ = false;
 
   Settings*    cfg_ = nullptr;
   Imu          imu_;
@@ -85,6 +114,25 @@ class SensorHub {
   uint16_t lastOwnerDist_ = 0;
   bool     btnRaw_ = false;
   uint32_t btnRawAt_ = 0;
+
+  // stillness without the bias: lowest / highest raw gyro rate (0..2) and acceleration (3..5)
+  // of the current quiet run
+  float    runLo_[6] = {0, 0, 0, 0, 0, 0};
+  float    runHi_[6] = {0, 0, 0, 0, 0, 0};
+  uint32_t runSince_ = 0;               // 0 = no run yet
+  // self-made noise and motion
+  volatile bool noise_[(uint8_t)NoiseSource::_Count] = {false, false};
+  uint32_t lastNoiseAt_ = 0, lastMotorsAt_ = 0;
+  // cliff plausibility and automatic calibration
+  volatile bool restFault_ = false;     // all three see void while the robot rests
+  uint32_t restSince_ = 0;              // resting upright on a surface since, 0 = not resting
+  uint32_t voidRestSince_ = 0;          // ...with all three cliff sensors seeing void
+  uint32_t movingSince_ = 0;
+  bool     cliffRecalWanted_ = false;
+  uint32_t cliffCalAt_ = 0, cliffCalRest_ = 0, cliffCalRetryMs_ = 0;
+  // settings as last applied
+  uint16_t cliffCfgSeen_[CLIFF_COUNT] = {0, 0, 0};
+  uint16_t touchPctSeen_ = TOUCH_THRESHOLD_PCT;
 };
 
 }  // namespace troll

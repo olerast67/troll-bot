@@ -35,6 +35,9 @@ class Prank {
   virtual bool needsHid() const { return false; }
   virtual bool needsTelegram() const { return false; }
   virtual bool makesNoise() const { return true; }   // blocked in quiet hours
+  // A prank that mostly waits and leaves the body free: light reflexes and idle fidgets keep
+  // running on top of it (smoke_det, echo, ...). Every other prank owns the body.
+  virtual bool background() const { return false; }
   virtual uint32_t cooldownMs() const { return 15u * 60u * 1000u; }
   virtual uint32_t reactionWindowMs() const { return 20000; }   // how long we watch for a reaction
 

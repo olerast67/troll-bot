@@ -7,6 +7,9 @@
 //   3. Prank    — chosen by mood + learned weights (bandit), one at a time
 //   4. Idle     — blinking, glancing, sighing, dozing
 //
+// A prank that only waits in the background (smoke_det, echo, ...) does not own the body:
+// light reflexes and idle fidgets keep running on top of it. Every other prank is exclusive.
+//
 // The brain is driven from a single task: onEvent() for edges, tick() at 50 Hz.
 #include "types.h"
 #include "robot_api.h"
@@ -18,8 +21,10 @@ class Brain {
  public:
   Brain(IRobot& r, Settings& cfg, Rng& rng);
 
-  // Call once. Loads learned weights and mood from the store.
-  void begin(uint32_t now);
+  // Call once. Loads learned weights and mood from the store. resumed: the firmware booted by
+  // itself (timer wake from deep sleep), nobody switched the robot on: no honeymoon, and the
+  // presence fallback starts from "nobody here".
+  void begin(uint32_t now, bool resumed = false);
   // Register pranks before begin(). Pointers must outlive the brain.
   bool addPrank(Prank* p);
 
@@ -122,6 +127,12 @@ class Brain {
   static bool isHeard(Ev t);
   static bool wakesUp(Ev t);
   static bool isReaction(Ev t);
+  // ---- private additions (review fixes)
+  void   powerLayer(uint32_t now);          // goodbye delay, level-triggered low battery
+  bool   batterySensed() const;             // false = USB only / switch off / divider not wired
+  bool   selfNoisy(uint32_t now) const;     // the robot itself is making noise: the mic is deaf
+  static bool isBackground(const Prank* p); // prank that only waits and leaves the body free
+  bool   backgroundRunning() const;         // such a prank is current and not driving right now
 
   IRobot&   r_;
   Settings& cfg_;
@@ -195,6 +206,15 @@ class Brain {
   bool      tromboneDone_ = false;
   uint32_t  nextYawnAt_ = 0;           // LowBattery: complaints
   bool      criticalSaid_ = false;
+  uint32_t  criticalAt_ = 0;           // when the goodbye started; deep sleep follows later
+  bool      criticalQuiet_ = false;    // goodbye was said before the last deep sleep: no repeat
+  bool      critStored_ = false;       // mirror of the persisted "goodbye already said" flag
+  uint32_t  vbatNotLowAt_ = 0;         // last time the battery was not low (level trigger)
+
+  // self-noise / prank bookkeeping (private additions)
+  uint32_t  selfNoiseUntil_ = 0;       // own sound / motors / servos: ignore the mic until then
+  bool      prankMoved_ = false;       // the current prank has driven the wheels
+  bool      resumed_ = false;          // booted by the deep-sleep timer, not by a person
 
   // face / idle bookkeeping (private additions)
   bool      sleepyFace_ = false;

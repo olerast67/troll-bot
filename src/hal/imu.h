@@ -19,11 +19,16 @@ class Imu {
   bool ok() const { return ok_; }
   // One 14-byte burst read. Returns false on bus error (sample left unchanged).
   bool read(ImuSample& s);
-  // Blocking ~samples*2 ms. Robot must stand still.
-  void calibrateGyro(uint16_t samples = IMU_GYRO_CAL_SAMPLES);
-  // Slow bias tracking while the robot is known to be still. Pass the rates as delivered by
-  // read() (bias already removed): whatever is left while still is bias and gets folded in.
+  // Blocking ~samples*2 ms. Robot must stand still. Returns false and leaves the bias as it was
+  // when the robot was moving during the measurement (rates not steady) or too few reads worked.
+  bool calibrateGyro(uint16_t samples = IMU_GYRO_CAL_SAMPLES);
+  // Bias tracking while the robot is known to be still. The caller decides "still" WITHOUT
+  // relying on the bias (steady raw rates, quiet accelerometer, motors off). Pass the rates as
+  // delivered by read() (bias already removed): whatever is left while still is bias and gets
+  // folded in, slowly when it is small, quickly when the stored bias is plainly wrong.
   void trackBias(float gxRaw, float gyRaw, float gzRaw, float dtS);
+  // Current bias estimate, deg/s. read() delivers raw - bias, so raw = delivered + bias.
+  void bias(float& bx, float& by, float& bz) const { bx = gbx_; by = gby_; bz = gbz_; }
   // Axis mapping for how the board sits in the robot. Defaults: identity.
   void setAxisMap(int8_t mapX, int8_t mapY, int8_t mapZ);   // ±1..±3 → which raw axis, sign
 

@@ -18,6 +18,7 @@ constexpr uint32_t kFakeOffMs       = 40000;
 constexpr uint32_t kFilmFakeOffMs   = 3000;    // the fake-off must still read as "off" on camera
 constexpr uint32_t kGrinMs          = 1500;
 constexpr uint32_t kTextMs          = 2500;
+constexpr uint32_t kSummonGuardMs   = 300;     // the summoning press is not counted again
 }  // namespace
 
 float NoOffPrank::score(const Ctx& c) const {
@@ -26,8 +27,12 @@ float NoOffPrank::score(const Ctx& c) const {
 }
 
 void NoOffPrank::start(Ctx& c) {
-  prevBtn_ = c.s.fakeButton;    // the summoning press may still be held down
-  presses_ = 1;
+  // The brain starts us from the FakeButton event, before it has copied the snapshot that
+  // carries the press: c.s.fakeButton is still stale here. Assume the button is down (a start
+  // from the panel clears this on the first update) and ignore edges for a moment.
+  prevBtn_   = true;
+  startedAt_ = c.now;
+  presses_   = 1;
   c.r.motion.cancelManeuver();
   c.r.motion.stop();
   c.r.face.setIdle(false);
@@ -64,7 +69,7 @@ void NoOffPrank::payoff(Ctx& c) {
 }
 
 bool NoOffPrank::update(Ctx& c) {
-  const bool edge = c.s.fakeButton && !prevBtn_;
+  const bool edge = c.s.fakeButton && !prevBtn_ && elapsed(c.now, startedAt_) >= kSummonGuardMs;
   prevBtn_ = c.s.fakeButton;
   if (edge) ++presses_;
 

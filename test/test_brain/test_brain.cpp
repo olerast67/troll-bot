@@ -156,6 +156,9 @@ static void test_quiet_hours_block_noisy_pranks(void) {
   sim->advance(180 * kMin, 200);
   TEST_ASSERT_EQUAL_INT(0, fakeA.starts);
   TEST_ASSERT_TRUE(fakeB.starts >= 1);
+  // Nothing of the brain's own may make a sound at night: no scheming hehe, no idle sigh.
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.audio.saw(Sound::Hehe));
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.audio.saw(Sound::Sigh));
   Telemetry& t = sim->telemetry();
   TEST_ASSERT_TRUE(t.quietHours);
   TEST_ASSERT_EQUAL_STRING("fake", t.pranks[0].name);
@@ -352,12 +355,139 @@ static void test_low_battery_and_critical(void) {
 
   sim->post(Ev::BatteryCritical);
   TEST_ASSERT_EQUAL_INT(1, sim->rob.comms.telegrams);
+  TEST_ASSERT_EQUAL_INT((int)Sound::Yawn, (int)sim->rob.audio.lastSound);
+  TEST_ASSERT_EQUAL_INT(1, sim->rob.store.getI("crit_said", 0));
+  // The goodbye needs time (Yawn, Telegram over TLS): no deep sleep in the same tick.
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.power.requests);
+  sim->advance(9000);
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.power.requests);
+  sim->advance(2000);
   TEST_ASSERT_EQUAL_INT(1, sim->rob.power.requests);
-  TEST_ASSERT_EQUAL_UINT32(10u * kMin, sim->rob.power.lastWakeMs);
+  TEST_ASSERT_EQUAL_UINT32(60u * kMin, sim->rob.power.lastWakeMs);
 
   sim->advance(60 * kMin, 500);        // no pranks on a dying battery
   TEST_ASSERT_EQUAL_INT(0, fakeA.starts);
+  TEST_ASSERT_EQUAL_INT(1, sim->rob.power.requests);
+  TEST_ASSERT_EQUAL_INT(1, sim->rob.comms.telegrams);
   ASSERT_STATE(State::LowBattery);
+}
+
+static void test_held_protest_falls_silent(void) {
+  sim->begin();
+  sim->snap.lifted = true;
+  sim->post(Ev::Lifted);
+  ASSERT_STATE(State::Held);
+
+  sim->advance(40000);                 // the beeping is capped at 30 s
+  ASSERT_STATE(State::Held);
+  sim->rob.resetCalls();
+  sim->advance(20000);
+  ASSERT_STATE(State::Held);
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.audio.saw(Sound::ChirpDown));
+}
+
+static void test_timer_wake_is_not_a_power_on(void) {
+  sim->cfg.honeymoonMin = 15;
+  sim->ownerPresent(true);
+  sim->brain.addPrank(&fakeA);
+  sim->brain.begin(sim->now, true);    // booted by the deep-sleep timer
+  sim->tick();
+  TEST_ASSERT_FALSE(sim->telemetry().honeymoon);
+
+  // Without a radar the presence fallback must not claim that somebody is here.
+  sim->snap.radarOk = false;
+  sim->tick();
+  TEST_ASSERT_FALSE(sim->brain.ownerHere());
+}
+
+static void test_no_battery_sensed_is_not_an_empty_battery(void) {
+  sim->snap.vbat = 0.0f;               // USB only / hidden switch off / divider not wired
+  sim->begin();
+  sim->advance(3000);
+
+  sim->post(Ev::BatteryLow);
+  sim->post(Ev::BatteryCritical);
+  sim->advance(30000);
+  ASSERT_STATE(State::Idle);
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.power.requests);
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.comms.telegrams);
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.audio.saw(Sound::Yawn));
+}
+
+static void test_critical_goodbye_is_not_repeated_after_timer_wake(void) {
+  sim->rob.store.putI("crit_said", 1); // said before the deep sleep this boot woke up from
+  sim->snap.vbat = 3.3f;
+  sim->begin();
+
+  sim->post(Ev::BatteryCritical);
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.comms.telegrams);
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.audio.saw(Sound::Yawn));
+  sim->advance(2000);
+  TEST_ASSERT_EQUAL_INT(1, sim->rob.power.requests);
+
+  // A recovered battery forgets the flag: the next goodbye is said aloud again.
+  Sim s2;
+  s2.rob.store = sim->rob.store;
+  s2.snap.vbat = 3.9f;
+  s2.begin();
+  s2.advance(1000);
+  TEST_ASSERT_EQUAL_INT(0, s2.rob.store.getI("crit_said", 1));
+}
+
+static void test_charger_cancels_the_goodbye(void) {
+  sim->begin();
+  sim->snap.vbat = 3.3f;
+  sim->post(Ev::BatteryCritical);
+  sim->advance(3000);
+  sim->snap.vbat = 4.3f;
+  sim->snap.charging = true;
+  sim->post(Ev::ChargerConnected);
+  sim->advance(20000);
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.power.requests);
+  ASSERT_STATE(State::Idle);
+}
+
+static void test_low_battery_is_level_triggered(void) {
+  sim->cfg.toxicity = 0;
+  sim->begin();
+  sim->snap.vbat = 3.45f;              // the BatteryLow event never arrives
+  sim->advance(5000);
+  ASSERT_STATE(State::LowBattery);
+
+  // Knocked off the desk and revived: back to LowBattery, not to pranking on a sagging cell.
+  sim->post(Ev::FreeFall);
+  sim->post(Ev::Landed);
+  ASSERT_STATE(State::Dead);
+  sim->post(Ev::TouchHead);
+  sim->advance(4000);
+  ASSERT_STATE(State::LowBattery);
+
+  sim->snap.vbat = 3.9f;
+  sim->advance(1000);
+  ASSERT_STATE(State::Idle);
+}
+
+static void test_wheels_off_means_no_motors(void) {
+  sim->cfg.toxicity = 0;
+  sim->cfg.wheelsEnabled = false;
+  fakeA.wheels = true;
+  sim->brain.addPrank(&fakeA);
+  sim->begin();
+  sim->rob.resetCalls();
+
+  TEST_ASSERT_FALSE(sim->brain.forcePrank("fake", sim->now));
+  TEST_ASSERT_EQUAL_INT(0, fakeA.starts);
+
+  Command c;
+  c.id = CmdId::Maneuver;
+  c.arg = (int32_t)Maneuver::Forward;
+  sim->brain.command(c, sim->now);
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.motion.maneuvers);
+
+  sim->snap.lifted = true;
+  sim->post(Ev::Lifted);
+  ASSERT_STATE(State::Held);
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.motion.maneuvers);   // no Wiggle
 }
 
 // ---------------------------------------------------------------- reflexes
@@ -428,7 +558,126 @@ static void test_fake_button_forces_no_off(void) {
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 5.f, sim->brain.mood().grudge);
 }
 
+static void test_background_prank_keeps_reflexes(void) {
+  sim->cfg.toxicity = 0;
+  fakeB.setName("smoke_det");          // waits in the background for minutes
+  fakeB.inBackground = true;
+  fakeB.ticksToRun = 1000000;
+  fakeA.ticksToRun = 1000000;          // any other prank owns the body
+  sim->brain.addPrank(&fakeA);
+  sim->brain.addPrank(&fakeB);
+  sim->begin();
+
+  TEST_ASSERT_TRUE(sim->brain.forcePrank("smoke_det", sim->now));
+  sim->advance(1000);
+  sim->rob.resetCalls();
+  sim->post(Ev::TouchHead);
+  ASSERT_STATE(State::Reflex);
+  TEST_ASSERT_EQUAL_INT((int)Expression::Pleased, (int)sim->rob.face.last);
+  TEST_ASSERT_EQUAL_INT(0, fakeB.aborts);
+  TEST_ASSERT_EQUAL_STRING("smoke_det", sim->brain.currentPrankName());
+  const int updates = fakeB.updates;
+  sim->advance(1500);
+  ASSERT_STATE(State::Prank);          // the prank went on underneath
+  TEST_ASSERT_TRUE(fakeB.running);
+  TEST_ASSERT_TRUE(fakeB.updates > updates);
+  TEST_ASSERT_TRUE(sim->rob.face.idle);
+
+  sim->advance(2 * kMin);              // idle fidgets keep the body alive meanwhile
+  TEST_ASSERT_TRUE(sim->rob.motion.gestures + sim->rob.face.looks >= 1);
+  ASSERT_STATE(State::Prank);
+
+  sim->post(Ev::Shake);                // a heavy reflex still pre-empts it
+  TEST_ASSERT_EQUAL_INT(1, fakeB.aborts);
+
+  sim->advance(150 * 1000);            // dizzy, offended, idle again
+  ASSERT_STATE(State::Idle);
+  TEST_ASSERT_TRUE(sim->brain.forcePrank("fake", sim->now));
+  sim->advance(1000);
+  sim->rob.resetCalls();
+  sim->post(Ev::TouchHead);
+  ASSERT_STATE(State::Prank);
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.face.saw(Expression::Pleased));
+  TEST_ASSERT_EQUAL_INT(0, fakeA.aborts);
+}
+
+static void test_own_noise_is_not_a_reaction(void) {
+  sim->cfg.toxicity = 0;
+  sim->brain.addPrank(&fakeA);
+  sim->begin();
+  sim->rob.resetCalls();
+
+  TEST_ASSERT_TRUE(sim->brain.forcePrank("fake", sim->now));
+  sim->rob.audio.busyFlag = true;      // the prank's own sound is playing
+  sim->snap.micEnvelope = 2000;
+  sim->snap.micPeak = 2000;
+  sim->advance(1000);
+  sim->post(Ev::Loud);
+  sim->post(Ev::Clap);
+  sim->post(Ev::Talking);
+  ASSERT_STATE(State::Idle);           // no smug answer to itself
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.audio.saw(Sound::Hehe));
+  sim->rob.audio.busyFlag = false;
+  sim->snap.micEnvelope = 0;
+  sim->snap.micPeak = 0;
+  sim->advance(500);
+  sim->post(Ev::Clap);                 // the tail of the sound is still ours
+  sim->advance(25000);
+
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.425f, fakeA.learned);
+  TEST_ASSERT_EQUAL_INT(0, fakeA.reactions);
+
+  // Quiet again: a shout is a shout.
+  sim->post(Ev::Loud);
+  ASSERT_STATE(State::Reflex);
+  TEST_ASSERT_EQUAL_INT(1, sim->rob.audio.saw(Sound::Hehe));
+}
+
+static void test_object_in_front_of_a_wheels_prank_is_not_the_owner(void) {
+  sim->cfg.toxicity = 0;
+  fakeA.wheels = true;
+  fakeA.ticksToRun = 30;
+  sim->brain.addPrank(&fakeA);
+  sim->begin();
+  sim->rob.resetCalls();
+
+  TEST_ASSERT_TRUE(sim->brain.forcePrank("fake", sim->now));
+  sim->snap.motorsBusy = true;         // drives up to the mug
+  sim->advance(1000);
+  sim->snap.motorsBusy = false;
+  sim->advance(1000);
+  sim->post(Ev::OwnerLeaningIn);       // the ToF sees the mug
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.face.saw(Expression::Innocent));
+  sim->advance(30000);
+  TEST_ASSERT_EQUAL_INT(1, fakeA.runs);
+  TEST_ASSERT_EQUAL_INT(0, fakeA.reactions);
+}
+
 // ---------------------------------------------------------------- sleep
+
+static void test_sleep_command_is_not_deep_sleep(void) {
+  sim->cfg.toxicity = 0;
+  sim->ownerPresent(true);
+  sim->begin();
+  sim->advance(200 * kMin, 1000);      // at the desk for longer than deepSleepAfterMin
+  ASSERT_STATE(State::Idle);
+
+  Command c;
+  c.id = CmdId::Sleep;
+  sim->brain.command(c, sim->now);
+  ASSERT_STATE(State::Sleep);
+  sim->advance(10 * kMin, 1000);
+  ASSERT_STATE(State::Sleep);
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.power.requests);
+
+  // He leaves: deepSleepAfterMin later the robot may switch off for real.
+  sim->snap.ownerPresent = false;
+  sim->post(Ev::OwnerLeft);
+  sim->advance(sim->cfg.deepSleepAfterMin * kMin - 5000, 1000);
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.power.requests);
+  sim->advance(10000, 1000);
+  TEST_ASSERT_EQUAL_INT(1, sim->rob.power.requests);
+}
 
 static void test_sleep_after_owner_leaves_and_wake_on_touch(void) {
   sim->ownerPresent(true);
@@ -554,11 +803,22 @@ static int runAll(void) {
   RUN_TEST(test_dead_times_out_after_a_minute);
   RUN_TEST(test_freefall_aborts_running_prank);
   RUN_TEST(test_lifted_held_put_down_offended);
+  RUN_TEST(test_held_protest_falls_silent);
+  RUN_TEST(test_timer_wake_is_not_a_power_on);
   RUN_TEST(test_low_battery_and_critical);
+  RUN_TEST(test_no_battery_sensed_is_not_an_empty_battery);
+  RUN_TEST(test_critical_goodbye_is_not_repeated_after_timer_wake);
+  RUN_TEST(test_charger_cancels_the_goodbye);
+  RUN_TEST(test_low_battery_is_level_triggered);
+  RUN_TEST(test_wheels_off_means_no_motors);
   RUN_TEST(test_shake_offended_and_grudge);
   RUN_TEST(test_touch_head_long_looks_away);
   RUN_TEST(test_pet_pleased_then_neutral);
   RUN_TEST(test_fake_button_forces_no_off);
+  RUN_TEST(test_background_prank_keeps_reflexes);
+  RUN_TEST(test_own_noise_is_not_a_reaction);
+  RUN_TEST(test_object_in_front_of_a_wheels_prank_is_not_the_owner);
+  RUN_TEST(test_sleep_command_is_not_deep_sleep);
   RUN_TEST(test_sleep_after_owner_leaves_and_wake_on_touch);
   RUN_TEST(test_commands);
   RUN_TEST(test_names_round_trip);

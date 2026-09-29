@@ -4,6 +4,11 @@
 // Commands to the brain and pokes the thread-safe entry points of audio / motion / wifi / hid.
 // Anything that blocks (cliff / touch calibration, a Telegram test send) is handed to the comms
 // task through commsPostJob() and answered with "queued".
+//
+// Access: every route, the page included, asks for HTTP digest authentication (user
+// PANEL_USER, password devicePassword()). Every request that is not a GET must also carry the
+// X-Troll header, which a page from another site cannot add without a CORS preflight that
+// this server never approves; that closes cross-site POSTs from the owner's own browser.
 #include "panel.h"
 #include <ESPAsyncWebServer.h>
 #include <ArduinoJson.h>
@@ -42,8 +47,18 @@ constexpr const char* JSON_MIME        = "application/json";
 constexpr const char* HTML_MIME        = "text/html; charset=utf-8";
 constexpr const char* MASK             = "***";
 constexpr const char* TG_TEST_TEXT     = "Проверка связи. Это твой робот. Да, тот самый.";
+constexpr const char* AUTH_REALM       = "Troll Bot";
+constexpr const char* CSRF_HEADER      = "X-Troll";
+constexpr const char* MSG_UPDATING     = "Идёт обновление, робот стоит на месте";
+constexpr const char* MSG_WHEELS_OFF   = "Колёса выключены в настройках";
 
-esp_timer_handle_t driveTimer_ = nullptr;
+// Result of the last calibration asked from the panel (it runs later, on the comms task):
+// shown in the sensors tab. Static strings only.
+const char* volatile calNote_ = "";
+
+esp_timer_handle_t             driveTimer_ = nullptr;
+AsyncAuthenticationMiddleware* auth_       = nullptr;
+MotionController*              parkMotion_ = nullptr;
 
 void driveStopCallback(void* arg) {
   static_cast<MotionController*>(arg)->stop();
@@ -52,7 +67,9 @@ void driveStopCallback(void* arg) {
 // ---------------------------------------------------------------- responses
 
 void sendJson(AsyncWebServerRequest* req, const JsonDocument& doc, int code = 200) {
-  AsyncResponseStream* s = req->beginResponseStream(JSON_MIME);
+  // Sized up front: ArduinoJson prints byte by byte and the stream would otherwise regrow
+  // its buffer (allocate, copy, free) for every byte past the default 1460.
+  AsyncResponseStream* s = req->beginResponseStream(JSON_MIME, measureJson(doc) + 1);
   s->setCode(code);
   s->addHeader("Cache-Control", "no-store");
   serializeJson(doc, *s);
@@ -125,6 +142,28 @@ bool postCommand(CmdId id, int32_t arg = 0, const char* text = nullptr) {
     c.text[sizeof(c.text) - 1] = 0;
   }
   return commands.post(c);
+}
+
+// ---------------------------------------------------------------- access control
+
+bool fromPanelPage(AsyncWebServerRequest* req) {
+  const WebRequestMethod m = req->method();
+  if (m == AsyncWebRequestMethod::HTTP_GET || m == AsyncWebRequestMethod::HTTP_HEAD) return true;
+  return req->hasHeader(CSRF_HEADER);
+}
+
+// For the OTA upload callback, which the server runs before the middlewares.
+bool uploadAllowed(AsyncWebServerRequest* req) {
+  return fromPanelPage(req) && (auth_ == nullptr || auth_->allowed(req));
+}
+
+// Before flash is written and before a restart: wheels stopped, prank stopped, brain asleep.
+// Any task; nothing here blocks.
+void parkBody() {
+  if (driveTimer_) esp_timer_stop(driveTimer_);
+  if (parkMotion_) parkMotion_->stop();
+  postCommand(CmdId::StopPrank);
+  postCommand(CmdId::Sleep);
 }
 
 // Expression by number or by its English name from expressionName().
@@ -203,9 +242,29 @@ void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, BleHi
     if (esp_timer_create(&args, &driveTimer_) != ESP_OK) log_e("panel: drive timer failed");
   }
 
+  parkMotion_ = motion_;
+  otaSetParkHook(parkBody);
+
   if (server_ != nullptr) return;
   server_ = new AsyncWebServer(HTTP_PORT);
   AsyncWebServer& s = *server_;
+
+  // ---------------------------------------------------------------- access control
+  s.addMiddleware([](AsyncWebServerRequest* req, ArMiddlewareNext next) {
+    if (!fromPanelPage(req)) {
+      sendErr(req, 403, "Запрос не со страницы панели");
+      return;
+    }
+    next();
+  });
+  auth_ = new AsyncAuthenticationMiddleware();
+  auth_->setUsername(PANEL_USER);
+  auth_->setPassword(devicePassword());
+  auth_->setRealm(AUTH_REALM);
+  auth_->setAuthFailureMessage("<meta charset=\"utf-8\">Нужен пароль робота. Логин troll, пароль показан на экране робота и в журнале по USB.");
+  auth_->setAuthType(AsyncAuthType::AUTH_DIGEST);
+  auth_->generateHash();
+  s.addMiddleware(auth_);
 
   // ---------------------------------------------------------------- page
   s.on("/", HTTP_GET, [](AsyncWebServerRequest* req) {
@@ -266,6 +325,7 @@ void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, BleHi
     tm["valid"]   = wifi_->timeValid();
     tm["hour"]    = wifi_->localHour();
     JsonObject b  = d["battery"].to<JsonObject>();
+    b["present"]  = sensors_->batteryPresent();
     b["vbat"]     = snap.vbat;
     b["pct"]      = snap.battPct;
     b["charging"] = snap.charging;
@@ -299,6 +359,11 @@ void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, BleHi
     d["vbat"] = v.vbat; d["battPct"] = v.battPct; d["charging"] = v.charging;
     d["fakeButton"] = v.fakeButton; d["motorsBusy"] = v.motorsBusy;
     d["imuOk"] = sensors_->imuOk(); d["tofOk"] = sensors_->tofOk();
+    JsonArray thrNow = d["cliffThresholdNow"].to<JsonArray>();
+    for (int i = 0; i < CLIFF_COUNT; i++) thrNow.add(sensors_->cliffThresholdNow(i));
+    d["cliffFault"] = sensors_->cliffFault();
+    d["batteryPresent"] = sensors_->batteryPresent();
+    d["calNote"] = calNote_;
     d["t"] = v.t;
     sendJson(req, d);
   });
@@ -310,7 +375,6 @@ void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, BleHi
     d["wifiConnected"] = wifi_->connected();
     d["ip"]            = wifi_->ip();
     d["apSsid"]        = wifi_->apSsid();
-    d["apPassword"]    = AP_PASSWORD;
     d["hidConnected"]  = hid_->connected();
     d["tgConfigured"]  = tg_->configured();
     d["fw"]            = TROLL_FW_VERSION;
@@ -323,9 +387,10 @@ void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, BleHi
     if (!parseBody(req, d)) { sendErr(req, 400, "Плохой JSON"); return; }
     Settings& c = *cfg_;
 
-    char oldSsid[sizeof(c.wifiSsid)], oldPass[sizeof(c.wifiPass)];
+    char oldSsid[sizeof(c.wifiSsid)], oldPass[sizeof(c.wifiPass)], oldHost[sizeof(c.hostname)];
     memcpy(oldSsid, c.wifiSsid, sizeof(oldSsid));
     memcpy(oldPass, c.wifiPass, sizeof(oldPass));
+    memcpy(oldHost, c.hostname, sizeof(oldHost));
 
     takeInt(d["toxicity"], c.toxicity, 0, 3);
     takeBool(d["quietEnabled"], c.quietEnabled);
@@ -352,33 +417,78 @@ void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, BleHi
     takeInt(d["touchThresholdPct"], c.touchThresholdPct, 101, 300);
     takeInt(d["tzOffsetHours"], c.tzOffsetHours, -12, 14);
     if (d["hostname"].is<const char*>() && d["hostname"].as<const char*>()[0]) copyStr(c.hostname, sizeof(c.hostname), d["hostname"]);
-    copyStr(c.wifiSsid, sizeof(c.wifiSsid), d["wifiSsid"]);
-    if (d["wifiPass"].is<const char*>() && strcmp(d["wifiPass"].as<const char*>(), MASK) != 0) copyStr(c.wifiPass, sizeof(c.wifiPass), d["wifiPass"]);
-    if (d["tgToken"].is<const char*>() && strcmp(d["tgToken"].as<const char*>(), MASK) != 0) copyStr(c.tgToken, sizeof(c.tgToken), d["tgToken"]);
-    copyStr(c.tgChatId, sizeof(c.tgChatId), d["tgChatId"]);
+
+    // Credentials and secrets: an empty string never erases anything (a form that failed to
+    // load sends empty fields). Erasing is explicit: "wifiForget" / "tgForget".
+    const char* ssid  = d["wifiSsid"].as<const char*>();
+    const char* pass  = d["wifiPass"].as<const char*>();
+    const char* token = d["tgToken"].as<const char*>();
+    const char* chat  = d["tgChatId"].as<const char*>();
+    if (d["wifiForget"] | false) {
+      c.wifiSsid[0] = 0;
+      c.wifiPass[0] = 0;
+    } else {
+      const bool newSsid = ssid != nullptr && ssid[0] != 0 && strcmp(ssid, c.wifiSsid) != 0;
+      // An empty password is taken only together with a new network name (an open network).
+      if (pass != nullptr && strcmp(pass, MASK) != 0 && (pass[0] != 0 || newSsid)) copyStr(c.wifiPass, sizeof(c.wifiPass), d["wifiPass"]);
+      if (newSsid) copyStr(c.wifiSsid, sizeof(c.wifiSsid), d["wifiSsid"]);
+    }
+    if (d["tgForget"] | false) {
+      c.tgToken[0]  = 0;
+      c.tgChatId[0] = 0;
+    } else {
+      if (token != nullptr && token[0] != 0 && strcmp(token, MASK) != 0) copyStr(c.tgToken, sizeof(c.tgToken), d["tgToken"]);
+      if (chat != nullptr && chat[0] != 0) copyStr(c.tgChatId, sizeof(c.tgChatId), d["tgChatId"]);
+    }
 
     // Apply live what the other modules cache.
     if (!d["soundEnabled"].isNull()) audio_->setEnabled(c.soundEnabled);
     if (!d["volume"].isNull())       audio_->setVolume(c.volume);
     if (!d["hidEnabled"].isNull())   hid_->setEnabled(c.hidEnabled);
     if (!d["filmMode"].isNull())     postCommand(CmdId::FilmMode, c.filmMode ? 1 : 0);
+    if (!d["wheelsEnabled"].isNull()) motion_->setWheelsEnabled(c.wheelsEnabled);
+    // Touch and cliff thresholds: the sensor task picks the changed values up by itself within
+    // one tick (a cliff threshold of 0 returns that sensor to automatic calibration).
     const bool saved = saveSettings(c);
     const bool wifiChanged = strcmp(oldSsid, c.wifiSsid) != 0 || strcmp(oldPass, c.wifiPass) != 0;
+    const bool hostChanged = strcmp(oldHost, c.hostname) != 0;
 
+    String msg;
+    if (!saved) {
+      msg = "Не удалось записать в память";
+    } else {
+      msg = wifiChanged ? "Сохранено, переключаю Wi-Fi" : "Сохранено";
+      // mDNS and OTA announce the name they were started with.
+      if (hostChanged) msg += ". Новое имя в сети заработает после перезагрузки";
+    }
     JsonDocument out;
     settingsToJson(c, out);
     out["ok"]  = saved;
-    out["msg"] = !saved ? "Не удалось записать в память" : (wifiChanged ? "Сохранено, переключаю Wi-Fi" : "Сохранено");
+    out["msg"] = msg;
     sendJson(req, out);
     if (wifiChanged) wifi_->reconnect(c.wifiSsid, c.wifiPass);
   }, nullptr, collectBody);
 
   // ---------------------------------------------------------------- pranks
-  s.on("/api/prank/run", HTTP_POST, [](AsyncWebServerRequest* req) {
+  s.on("/api/prank/run", HTTP_POST, [this](AsyncWebServerRequest* req) {
     JsonDocument d;
     if (!parseBody(req, d) || !d["name"].is<const char*>() || !d["name"].as<const char*>()[0]) {
       sendErr(req, 400, "Нужно имя проказы");
       return;
+    }
+    if (otaInProgress()) { sendErr(req, 409, MSG_UPDATING); return; }
+    if (!cfg_->wheelsEnabled) {
+      // The brain refuses a driving prank silently while the wheels are off: say why.
+      std::unique_ptr<Telemetry> t(new Telemetry);
+      telemetryShare.read(*t);
+      const char* name = d["name"].as<const char*>();
+      const uint8_t n = t->prankCount < MAX_PRANKS ? t->prankCount : MAX_PRANKS;
+      for (uint8_t i = 0; i < n; i++) {
+        if (t->pranks[i].wheels && strcmp(t->pranks[i].name, name) == 0) {
+          sendErr(req, 409, MSG_WHEELS_OFF);
+          return;
+        }
+      }
     }
     if (postCommand(CmdId::ForcePrank, 0, d["name"].as<const char*>())) sendOk(req, "Запускаю");
     else sendErr(req, 503, "Мозг занят, попробуй ещё раз");
@@ -409,7 +519,8 @@ void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, BleHi
     } else if (strcmp(id, "maneuver") == 0) {
       const long i = arg.is<long>() ? arg.as<long>() : -1;
       if (i < 0 || i >= (long)Maneuver::_Count) { sendErr(req, 400, "Нет такого манёвра"); return; }
-      if (!cfg_->wheelsEnabled && i != (long)Maneuver::Stop) { sendErr(req, 409, "Колёса выключены в настройках"); return; }
+      if (!cfg_->wheelsEnabled && i != (long)Maneuver::Stop) { sendErr(req, 409, MSG_WHEELS_OFF); return; }
+      if (otaInProgress() && i != (long)Maneuver::Stop) { sendErr(req, 409, MSG_UPDATING); return; }
       c.id = CmdId::Maneuver; c.arg = (int32_t)i;
       if (text.is<const char*>()) copyStr(c.text, sizeof(c.text), text);
       else if (d["param"].is<float>()) snprintf(c.text, sizeof(c.text), "%g", d["param"].as<float>());
@@ -458,7 +569,8 @@ void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, BleHi
       sendOk(req, "Стоп");
       return;
     }
-    if (!cfg_->wheelsEnabled) { sendErr(req, 409, "Колёса выключены в настройках"); return; }
+    if (!cfg_->wheelsEnabled) { sendErr(req, 409, MSG_WHEELS_OFF); return; }
+    if (otaInProgress()) { sendErr(req, 409, MSG_UPDATING); return; }
     motion_->drive(l, r);
     if (driveTimer_) {
       esp_timer_stop(driveTimer_);
@@ -471,7 +583,13 @@ void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, BleHi
   s.on("/api/calibrate/cliff", HTTP_POST, [this](AsyncWebServerRequest* req) {
     const bool queued = commsPostJob([](void* p) {
       WebPanel* self = static_cast<WebPanel*>(p);
-      self->sensors_->calibrateCliff();
+      if (!self->sensors_->calibrateCliff()) {
+        calNote_ = "край: отказ, робот едет или датчики заняты";
+        return;
+      }
+      calNote_ = self->sensors_->cliff().allCalibrated()
+                     ? "край: готово"
+                     : "край: не принято, под датчиком не стол (пустота или тёмная поверхность)";
       saveSettings(*self->cfg_);   // the sensor hub wrote the new thresholds into cfg
       log_i("panel: cliff thresholds %u %u %u", self->cfg_->cliffThreshold[0], self->cfg_->cliffThreshold[1], self->cfg_->cliffThreshold[2]);
     }, this);
@@ -481,7 +599,9 @@ void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, BleHi
 
   s.on("/api/calibrate/touch", HTTP_POST, [this](AsyncWebServerRequest* req) {
     const bool queued = commsPostJob([](void* p) {
-      static_cast<WebPanel*>(p)->sensors_->recalibrateTouch();
+      calNote_ = static_cast<WebPanel*>(p)->sensors_->recalibrateTouch()
+                     ? "касание: готово"
+                     : "касание: отказ, робот едет или датчики заняты";
     }, this);
     if (queued) sendOk(req, "Калибрую касание, руки прочь");
     else sendErr(req, 503, "Занято, попробуй ещё раз");
@@ -544,7 +664,7 @@ void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, BleHi
   }, nullptr, collectBody);
 
   // ---------------------------------------------------------------- OTA uploads, 404
-  otaAttachHttp(s);
+  otaAttachHttp(s, uploadAllowed);
   s.onNotFound([](AsyncWebServerRequest* req) {
     sendErr(req, 404, "Нет такого адреса");
   });

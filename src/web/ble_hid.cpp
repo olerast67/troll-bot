@@ -172,7 +172,7 @@ void BleHid::begin(const char* deviceName) {
 
   NimBLEHIDDevice* hid = new NimBLEHIDDevice(srv);
   hid->setManufacturer("Troll");
-  hid->setPnp(0x02, 0x046d, 0xb342, 0x0001);                  // USB VID source, "Logitech"-style ids
+  hid->setPnp(0x01, 0x02E5, 0x0001, 0x0100);                  // Bluetooth SIG id source, Espressif (the module maker)
   hid->setHidInfo(0x00, 0x01);                                // country 0, remote wake
   hid->setReportMap(REPORT_MAP, sizeof(REPORT_MAP));
   inKbd_      = hid->getInputReport(REPORT_ID_KEYBOARD);

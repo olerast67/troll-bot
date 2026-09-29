@@ -25,7 +25,14 @@ constexpr uint8_t ACCEL_FS_8G      = 0x10;   // AFS_SEL = 2
 constexpr float ACCEL_LSB_PER_G   = 4096.0f;   // ±8 g
 constexpr float GYRO_LSB_PER_DPS  = 65.5f;     // ±500 dps
 constexpr float BIAS_TRACK_TAU_S  = 20.0f;     // slow: the robot is "still" for minutes at a time
-constexpr float BIAS_TRACK_MAX_DPS = 3.0f;     // anything faster than this is motion, not bias
+constexpr float BIAS_RESEED_TAU_S = 1.0f;      // fast: the stored bias is plainly wrong
+constexpr float BIAS_RESEED_DPS   = 1.0f;      // residual at rest above this = wrong bias
+constexpr float BIAS_LIMIT_DPS    = 20.0f;     // MPU6050 zero-rate offset is within +-20 dps
+constexpr float CAL_MAX_SPREAD_DPS = 3.0f;     // max - min over the calibration, per axis
+
+inline float clampBias(float b) {
+  return b > BIAS_LIMIT_DPS ? BIAS_LIMIT_DPS : (b < -BIAS_LIMIT_DPS ? -BIAS_LIMIT_DPS : b);
+}
 }  // namespace
 
 bool Imu::writeReg(uint8_t reg, uint8_t val) {
@@ -113,42 +120,55 @@ bool Imu::read(ImuSample& s) {
   return true;
 }
 
-void Imu::calibrateGyro(uint16_t samples) {
-  if (!ok_ || samples == 0) return;
+bool Imu::calibrateGyro(uint16_t samples) {
+  if (!ok_ || samples == 0) return false;
   float sum[3] = {0, 0, 0};
+  float lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
   uint16_t n = 0;
   for (uint16_t i = 0; i < samples; i++) {
     float a[3], g[3];
     if (readMapped(a, g, nullptr)) {
-      sum[0] += g[0];
-      sum[1] += g[1];
-      sum[2] += g[2];
+      for (uint8_t k = 0; k < 3; k++) {
+        sum[k] += g[k];
+        if (n == 0 || g[k] < lo[k]) lo[k] = g[k];
+        if (n == 0 || g[k] > hi[k]) hi[k] = g[k];
+      }
       n++;
     }
     delay(2);
   }
-  if (n < samples / 2) {
+  if (n == 0 || n < samples / 2) {
     log_w("IMU: gyro calibration got only %u/%u samples, bias left as is", n, samples);
-    return;
+    return false;
   }
-  gbx_ = sum[0] / n;
-  gby_ = sum[1] / n;
-  gbz_ = sum[2] / n;
+  const float mean[3] = {sum[0] / n, sum[1] / n, sum[2] / n};
+  for (uint8_t k = 0; k < 3; k++) {
+    if (hi[k] - lo[k] > CAL_MAX_SPREAD_DPS || fabsf(mean[k]) > BIAS_LIMIT_DPS) {
+      log_w("IMU: gyro calibration rejected, the robot was moving (axis %u: mean %.2f, spread %.2f dps) — "
+            "bias left as is, it is tracked once the robot rests",
+            k, mean[k], hi[k] - lo[k]);
+      return false;
+    }
+  }
+  gbx_ = mean[0];
+  gby_ = mean[1];
+  gbz_ = mean[2];
   log_i("IMU: gyro bias %.2f %.2f %.2f dps (%u samples)", gbx_, gby_, gbz_, n);
+  return true;
 }
 
 void Imu::trackBias(float gxRaw, float gyRaw, float gzRaw, float dtS) {
   if (!ok_ || dtS <= 0) return;
-  // The caller says we are still; still, refuse anything that is clearly motion.
-  if (fabsf(gxRaw) > BIAS_TRACK_MAX_DPS || fabsf(gyRaw) > BIAS_TRACK_MAX_DPS || fabsf(gzRaw) > BIAS_TRACK_MAX_DPS) {
-    return;
-  }
-  float k = dtS / BIAS_TRACK_TAU_S;
+  // The caller established stillness without using the bias (see imu.h), so a large residual
+  // means a wrong bias (calibrated while the robot was being carried, or never calibrated), not
+  // motion: re-seed quickly. A small residual is ordinary drift: follow slowly.
+  const bool wrong = fabsf(gxRaw) > BIAS_RESEED_DPS || fabsf(gyRaw) > BIAS_RESEED_DPS || fabsf(gzRaw) > BIAS_RESEED_DPS;
+  float k = dtS / (wrong ? BIAS_RESEED_TAU_S : BIAS_TRACK_TAU_S);
   if (k > 1.0f) k = 1.0f;
   // Inputs are bias-removed residuals: new_bias = bias + k * (raw - bias) = bias + k * residual.
-  gbx_ += gxRaw * k;
-  gby_ += gyRaw * k;
-  gbz_ += gzRaw * k;
+  gbx_ = clampBias(gbx_ + gxRaw * k);
+  gby_ = clampBias(gby_ + gyRaw * k);
+  gbz_ = clampBias(gbz_ + gzRaw * k);
 }
 
 void Imu::setAxisMap(int8_t mapX, int8_t mapY, int8_t mapZ) {

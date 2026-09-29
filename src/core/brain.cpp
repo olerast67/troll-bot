@@ -26,10 +26,17 @@ constexpr uint32_t kDeadTromboneMs   = 1000;
 constexpr uint32_t kFallLandMs       = 1200;           // Falling without Landed: assume it landed
 constexpr uint32_t kPutDownGraceMs   = 1500;           // Held without "lifted": assume put down
 constexpr uint32_t kProtestEveryMs   = 2000;
+constexpr uint32_t kProtestMaxMs     = 30000;          // Held: the beeping stops after this long
 constexpr uint32_t kPetStreakMs      = 20000;          // pets closer than this form a streak
 constexpr uint32_t kLoudRefractoryMs = 1500;
-constexpr uint32_t kDeepSleepWakeMs  = 10u * kMinute;
+constexpr uint32_t kDeepSleepWakeMs  = DEEP_SLEEP_WAKE_MS;
+constexpr uint32_t kCriticalWakeMs   = DEEP_SLEEP_WAKE_CRITICAL_MS;   // empty battery: hourly
 constexpr uint32_t kCriticalHoldMs   = 10000;          // vbat under critical this long (no event)
+constexpr uint32_t kGoodbyeMs        = 10000;          // Yawn + Telegram get this long, then deep sleep
+constexpr uint32_t kGoodbyeQuietMs   = 1500;           // timer wake, still empty: straight back to sleep
+constexpr uint32_t kLowHoldMs        = 3000;           // vbat under low this long (no event)
+constexpr uint32_t kSelfNoiseTailMs  = 800;            // mic stays deaf this long after own sound / motors
+constexpr uint32_t kServoNoiseTailMs = 300;            // ...and after a servo gesture
 constexpr uint32_t kPrankFaceResetMs = 3000;           // payoff face lingers, then neutral
 constexpr uint32_t kSchemingMinMs    = 1000;
 constexpr uint32_t kSchemingMaxMs    = 3000;
@@ -70,11 +77,21 @@ constexpr float kSleepyBoredom      = 85.f;
 constexpr float kLearnRate          = 0.15f;
 constexpr float kSchemingHeheChance = 0.4f;
 
+// ---- battery. Below kVbatAbsent nothing is connected to the divider (USB only, hidden switch
+// off, divider not wired): a protected 1S cell never reads that low. Not a low battery.
+#ifdef VBAT_ABSENT
+constexpr float kVbatAbsent    = VBAT_ABSENT;
+#else
+constexpr float kVbatAbsent    = 2.5f;
+#endif
+constexpr float kVbatRecovered = VBAT_LOW + 0.15f;     // leaves LowBattery / forgets the goodbye
+
 // ---- NVS keys (≤ 15 chars)
 constexpr const char* kKeyBoredom  = "m_bored";
 constexpr const char* kKeyGrudge   = "m_grudge";
 constexpr const char* kKeyBoldness = "m_bold";
 constexpr const char* kKeyFatigue  = "m_fatigue";
+constexpr const char* kKeyCritSaid = "crit_said";      // 1 = goodbye said, battery not recovered yet
 
 // ---- user-facing strings (Russian)
 constexpr const char* kTelegramDying = "Я умираю. Батарея села. Заряди меня, живодёр.";
@@ -123,13 +140,18 @@ Brain::Brain(IRobot& r, Settings& cfg, Rng& rng) : r_(r), cfg_(cfg), rng_(rng) {
   static_assert(kMaxPranks <= MAX_PRANKS, "brain.h and config.h disagree on MAX_PRANKS");
 }
 
-void Brain::begin(uint32_t now) {
+void Brain::begin(uint32_t now, bool resumed) {
   bootAt_ = now_ = lastTick_ = lastSave_ = now;
-  lastHumanAt_ = now;      // somebody just switched it on
+  resumed_ = resumed;
+  // Power-on or a touch: somebody just switched it on. A timer wake from deep sleep: nobody
+  // did, the radar fallback starts from "nobody here".
+  lastHumanAt_ = resumed ? now - kOwnerFallbackMs : now;
   ownerSeenAt_ = ownerLeftAt_ = now;
   lastTouchAt_ = lastPetAt_ = now;
-  liftedSeenAt_ = vbatOkAt_ = now;
+  liftedSeenAt_ = vbatOkAt_ = vbatNotLowAt_ = now;
   lastLoudAt_ = now;
+  criticalAt_ = selfNoiseUntil_ = now;
+  critStored_ = r_.store.getI(kKeyCritSaid, 0) != 0;
 
   mood_.boredom  = r_.store.getF(kKeyBoredom, mood_.boredom);
   mood_.grudge   = r_.store.getF(kKeyGrudge, mood_.grudge);
@@ -251,6 +273,11 @@ void Brain::onEvent(const Event& e, uint32_t now) {
   }
   if (e.type == Ev::None || e.type >= Ev::_Count) return;
 
+  // The robot hears itself: its own beeps, wavs, motors and servos are not the owner.
+  if (isHeard(e.type) && selfNoisy(now)) return;
+  // A wheels prank drove up to something: what the ToF sees is that object, not the owner.
+  if (e.type == Ev::OwnerLeaningIn && current_ && current_->needsWheels() && prankMoved_) return;
+
   // Presence bookkeeping (the radar fallback and the sleep timer).
   if (isTouch(e.type) || isHeard(e.type) || wakesUp(e.type)) lastHumanAt_ = now;
   if (isTouch(e.type)) lastTouchAt_ = now;
@@ -277,6 +304,21 @@ void Brain::tick(const SensorSnapshot& s, uint32_t now) {
   s_ = s;
   now_ = now;
 
+  // Self-noise window: while the robot sounds or moves (and a moment after) the mic is deaf,
+  // for the events (onEvent) and for the pranks that read the snapshot (echo, mimic, fake_notif).
+  if (due(now, selfNoiseUntil_)) selfNoiseUntil_ = now;
+  if (r_.audio.busy() || s_.motorsBusy) {
+    selfNoiseUntil_ = now + kSelfNoiseTailMs;
+  } else if (r_.motion.gestureBusy() && due(now + kServoNoiseTailMs, selfNoiseUntil_)) {
+    selfNoiseUntil_ = now + kServoNoiseTailMs;
+  }
+  if (selfNoisy(now)) {
+    s_.micPeak = 0;
+    s_.micEnvelope = 0;
+    s_.talking = false;
+  }
+  if (current_ && s_.motorsBusy) prankMoved_ = true;
+
   updateOwner(now);
   safetyLayer(now);
 
@@ -290,6 +332,7 @@ void Brain::tick(const SensorSnapshot& s, uint32_t now) {
   }
 
   stateLayer(now);
+  powerLayer(now);
   prankLayer(now);
   idleLayer(now);
   lastTick_ = now;
@@ -339,6 +382,7 @@ void Brain::command(const Command& c, uint32_t now) {
       break;
     case CmdId::Maneuver:
       if (c.arg >= 0 && c.arg < (int32_t)Maneuver::_Count) {
+        if (!cfg_.wheelsEnabled && (Maneuver)c.arg != Maneuver::Stop) break;   // wheels are off
         r_.motion.startManeuver((Maneuver)c.arg, parseFloat(c.text));
       }
       break;
@@ -360,6 +404,7 @@ void Brain::command(const Command& c, uint32_t now) {
 bool Brain::forcePrank(const char* name, uint32_t now) {
   Prank* p = findPrank(name);
   if (!p) return false;
+  if (p->needsWheels() && !cfg_.wheelsEnabled) return false;             // wheels are off: no driving
   if (state_ == State::Falling || state_ == State::Held) return false;   // the body is not on the desk
   if (state_ == State::Sleep) wake(now);
   preempt(now);
@@ -446,7 +491,7 @@ bool Brain::inQuietHours() const {
 }
 
 bool Brain::inHoneymoon(uint32_t now) const {
-  if (cfg_.filmMode || cfg_.honeymoonMin == 0) return false;
+  if (cfg_.filmMode || cfg_.honeymoonMin == 0 || resumed_) return false;
   return elapsed(now, bootAt_) < (uint32_t)cfg_.honeymoonMin * kMinute;
 }
 
@@ -519,6 +564,7 @@ void Brain::telemetry(Telemetry& t, uint32_t now) const {
     st.reactions = p->reactions;
     st.lastRun = p->lastRun;
     st.available = prankAllowed(p, now, true);
+    st.wheels = p->needsWheels();
   }
 }
 
@@ -558,7 +604,7 @@ void Brain::safetyLayer(uint32_t now) {
   }
 
   // Critical battery seen for a while in the snapshot (the sensor event normally comes first).
-  if (s_.charging || s_.vbat <= 0.5f || s_.vbat >= VBAT_CRITICAL) vbatOkAt_ = now;
+  if (s_.charging || !batterySensed() || s_.vbat >= VBAT_CRITICAL) vbatOkAt_ = now;
   else if (!criticalSaid_ && elapsed(now, vbatOkAt_) >= kCriticalHoldMs) enterCritical(now);
 }
 
@@ -596,16 +642,17 @@ void Brain::reflexLayer(const Event& e, uint32_t now) {
       startReflex(Reflex::ShakeDizzy, now, State::Offended);
       break;
 
-    // ---- power
+    // ---- power. No battery sensed (USB only, switch off): 0 V is not an empty battery.
     case Ev::BatteryLow:
-      enterLowBattery(now);
+      if (batterySensed()) enterLowBattery(now);
       break;
     case Ev::BatteryCritical:
-      enterCritical(now);
+      if (batterySensed()) enterCritical(now);
       break;
     case Ev::ChargerConnected:
-      criticalSaid_ = false;
-      if (state_ == State::LowBattery || canReflex()) startReflex(Reflex::Charger, now, State::Idle);
+      criticalSaid_ = false;                       // also cancels a pending goodbye
+      if (state_ == State::LowBattery) startReflex(Reflex::Charger, now, State::Idle);
+      else if (canReflex()) startReflex(Reflex::Charger, now, lightReturn());
       break;
 
     // ---- the fake power button
@@ -648,7 +695,7 @@ void Brain::reflexLayer(const Event& e, uint32_t now) {
         r_.motion.gesture(Gesture::EarsBack);                 // ears back, ignores
         mood_.boldness -= kBoldShoutOffended;
         mood_.clamp();
-      } else if (canReflex()) {
+      } else if (canReflex() && !currentIs("echo") && !currentIs("mimic")) {
         mood_.boldness += kBoldShoutIdle;
         mood_.clamp();
         startReflex(Reflex::Loud, now, lightReturn());
@@ -749,7 +796,7 @@ void Brain::beginScheming(Prank* p, uint32_t now) {
   setState(State::Scheming, now);
   setFace(Expression::Scheming, 300);
   r_.motion.gesture(Gesture::LookAtOwner);
-  if (rng_.chance(kSchemingHeheChance)) r_.audio.play(Sound::Hehe, false);
+  if (!quietHours_ && rng_.chance(kSchemingHeheChance)) r_.audio.play(Sound::Hehe, false);
   schemingUntil_ = now + (cfg_.filmMode ? kSchemingFilmMs : rangeMs(rng_, kSchemingMinMs, kSchemingMaxMs));
 }
 
@@ -838,6 +885,7 @@ void Brain::startPrank(Prank* p, uint32_t now, bool forced) {
   watched_ = p;
   watchingReaction_ = true;
   reacted_ = false;
+  prankMoved_ = false;
   mood_.boredom -= kBoredomPrank;
   mood_.clamp();
   sleepyFace_ = false;
@@ -905,7 +953,11 @@ void Brain::stateLayer(uint32_t now) {
       break;
     case State::Held:
       if (due(now, nextProtestAt_)) {
-        r_.audio.play(Sound::ChirpDown, false);    // protest beep
+        // Protest beeps, but not all night and not for ever (a robot that believes it is
+        // held while it stands on a glass desk must fall silent by itself).
+        if (!quietHours_ && elapsed(now, stateSince_) <= kProtestMaxMs) {
+          r_.audio.play(Sound::ChirpDown, false);
+        }
         nextProtestAt_ = now + kProtestEveryMs;
       }
       break;
@@ -917,18 +969,14 @@ void Brain::stateLayer(uint32_t now) {
       if (elapsed(now, deadSince_) >= kDeadMs) leaveDead(now);
       break;
     case State::Offended:
-      if (due(now, offendedUntil_)) {
+      if (due(now, offendedUntil_)) {              // a low battery is picked up by powerLayer()
         setState(State::Idle, now);
-        if (s_.vbat > 0.5f && s_.vbat < VBAT_LOW && !s_.charging) {
-          enterLowBattery(now);
-        } else {
-          setFace(Expression::Neutral, 500);
-          r_.motion.gesture(Gesture::LookAtOwner);   // turns back, grudgingly
-        }
+        setFace(Expression::Neutral, 500);
+        r_.motion.gesture(Gesture::LookAtOwner);     // turns back, grudgingly
       }
       break;
     case State::LowBattery:
-      if (s_.charging || (!criticalSaid_ && s_.vbat >= VBAT_LOW + 0.15f)) {
+      if (s_.charging || (!criticalSaid_ && s_.vbat >= kVbatRecovered)) {
         criticalSaid_ = false;
         setState(State::Idle, now);
         setFace(Expression::Neutral, 500);
@@ -946,7 +994,8 @@ void Brain::stateLayer(uint32_t now) {
         wake(now);
         break;
       }
-      if (cfg_.deepSleepAfterMin > 0 && !deepSleepRequested_ &&
+      // Deep sleep only with nobody around; enterSleep() restarted the timer if it was commanded.
+      if (cfg_.deepSleepAfterMin > 0 && !deepSleepRequested_ && !ownerHere_ &&
           elapsed(now, ownerLeftAt_) >= (uint32_t)cfg_.deepSleepAfterMin * kMinute) {
         deepSleepRequested_ = true;
         r_.power.requestDeepSleep(kDeepSleepWakeMs);
@@ -954,6 +1003,38 @@ void Brain::stateLayer(uint32_t now) {
       break;
     default:
       break;
+  }
+}
+
+// ================================================================ power
+// Runs every tick after the per-state timers. Level-triggered on purpose: the sensor events are
+// edges that can arrive in a state that has to ignore them (Held, Dead, a forced prank).
+
+bool Brain::batterySensed() const { return s_.vbat >= kVbatAbsent; }
+
+void Brain::powerLayer(uint32_t now) {
+  if (s_.charging) criticalSaid_ = false;          // the charger cancels a pending goodbye
+  if (critStored_ && (s_.charging || (batterySensed() && s_.vbat >= kVbatRecovered))) {
+    critStored_ = false;                           // recovered: the next goodbye is said aloud again
+    r_.store.putI(kKeyCritSaid, 0);
+  }
+
+  // The goodbye needs time: the Yawn has to play and the comms task has to send the Telegram
+  // line (TLS, seconds). main parks the body as soon as the request is pending.
+  if (criticalSaid_ && !deepSleepRequested_ &&
+      elapsed(now, criticalAt_) >= (criticalQuiet_ ? kGoodbyeQuietMs : kGoodbyeMs)) {
+    deepSleepRequested_ = true;
+    save();
+    r_.power.requestDeepSleep(kCriticalWakeMs);
+    return;
+  }
+
+  // Low battery by level, whatever happened to the BatteryLow event. The exit threshold in
+  // stateLayer() is 0.15 V higher, so this cannot flap.
+  if (s_.charging || !batterySensed() || s_.vbat >= VBAT_LOW) {
+    vbatNotLowAt_ = now;
+  } else if (state_ == State::Idle && !current_ && elapsed(now, vbatNotLowAt_) >= kLowHoldMs) {
+    enterLowBattery(now);
   }
 }
 
@@ -967,22 +1048,24 @@ void Brain::idleLayer(uint32_t now) {
     enterSleep(now, false);
     return;
   }
-  if (state_ != State::Idle) return;
+  // A prank that only waits in the background must not freeze the body: the fidgets go on
+  // (a stiff robot gives the prank away), but the face belongs to the prank.
+  const bool background = state_ == State::Prank && backgroundRunning();
+  if (state_ != State::Idle && !background) return;
 
-  if (faceResetPending_ && due(now, faceResetAt_)) {
-    faceResetPending_ = false;
-    setFace(Expression::Neutral, 400);
+  if (!background) {
+    if (faceResetPending_ && due(now, faceResetAt_)) {
+      faceResetPending_ = false;
+      setFace(Expression::Neutral, 400);
+    }
+    // Blinking is the face's own job while idle (Face auto-blinks when setIdle(true)).
+    const bool sleepy = mood_.boredom > kSleepyBoredom;
+    if (sleepy != sleepyFace_) {
+      sleepyFace_ = sleepy;
+      setFace(sleepy ? Expression::Sleepy : Expression::Neutral, 600);
+    }
+    if (sleepy) return;                            // dozing: no fidgets
   }
-  if (due(now, nextBlinkAt_)) {
-    r_.face.blink();
-    nextBlinkAt_ = now + rangeMs(rng_, kBlinkMinMs, kBlinkMaxMs);
-  }
-  const bool sleepy = mood_.boredom > kSleepyBoredom;
-  if (sleepy != sleepyFace_) {
-    sleepyFace_ = sleepy;
-    setFace(sleepy ? Expression::Sleepy : Expression::Neutral, 600);
-  }
-  if (sleepy) return;                              // dozing: no fidgets
 
   if (idlePending_ && due(now, idleStepAt_)) {     // second half of "look at the owner, then away"
     idlePending_ = 0;
@@ -1001,10 +1084,12 @@ void Brain::idleLayer(uint32_t now) {
   } else if (pick < 80) {
     r_.motion.gesture(Gesture::TailWag);
   } else if (pick < 85) {                          // rare
-    r_.audio.play(Sound::Sigh, false);
-    setFace(Expression::Bored, 500);
-    faceResetPending_ = true;
-    faceResetAt_ = now + kPrankFaceResetMs;
+    if (!background) {                             // never over a prank's face or its sounds
+      if (!quietHours_) r_.audio.play(Sound::Sigh, false);
+      setFace(Expression::Bored, 500);
+      faceResetPending_ = true;
+      faceResetAt_ = now + kPrankFaceResetMs;
+    }
   } else {
     r_.motion.gesture(Gesture::LookAtOwner);
     idlePending_ = 1;
@@ -1016,9 +1101,21 @@ void Brain::idleLayer(uint32_t now) {
 // Each is a tiny step machine: reflexStep() performs step N and sets the wait until N+1;
 // a wait of 0 ends it. Nothing blocks, every step is one bundle of body calls.
 
+bool Brain::selfNoisy(uint32_t now) const { return r_.audio.busy() || !due(now, selfNoiseUntil_); }
+
+bool Brain::isBackground(const Prank* p) { return p && p->background(); }
+
+// True while such a prank is current and is not using the wheels at this moment (dodge drives
+// for a second when it fires: then it owns the body like any other prank).
+bool Brain::backgroundRunning() const {
+  return current_ && isBackground(current_) && !s_.motorsBusy &&
+         r_.motion.maneuverState() != ManeuverState::Running;
+}
+
 bool Brain::canReflex() const {
-  if (current_) return false;
+  if (current_ && !backgroundRunning()) return false;      // an exclusive prank owns the body
   if (state_ == State::Idle || state_ == State::LowBattery) return true;
+  if (state_ == State::Prank) return true;                 // a background prank, checked above
   if (state_ == State::Reflex) {
     return reflex_ != Reflex::ShakeDizzy && reflex_ != Reflex::Flipped && reflex_ != Reflex::Recover;
   }
@@ -1027,12 +1124,15 @@ bool Brain::canReflex() const {
 
 State Brain::lightReturn() const {
   if (state_ == State::LowBattery) return State::LowBattery;
+  if (state_ == State::Prank) return State::Prank;         // the background prank goes on
   if (state_ == State::Reflex) return reflexReturn_;
   return State::Idle;
 }
 
+// returnTo == State::Prank: a light reflex on top of a background prank, which keeps running
+// (tick() updates it in every state). Anything else pre-empts the prank.
 void Brain::startReflex(Reflex k, uint32_t now, State returnTo) {
-  if (current_) finishPrank(now, true);
+  if (current_ && !(returnTo == State::Prank && isBackground(current_))) finishPrank(now, true);
   cancelScheming();
   reflex_ = k;
   reflexStep_ = 0;
@@ -1194,7 +1294,13 @@ void Brain::endReflex(uint32_t now) {
     setFace(Expression::Sleepy, 500);
     return;
   }
-  setState(State::Idle, now);
+  if (ret == State::Prank && current_) {           // back under the background prank
+    setState(State::Prank, now);
+    r_.face.setIdle(true);                         // these pranks keep the face alive
+    setFace(Expression::Neutral, 300);
+    return;
+  }
+  setState(State::Idle, now);                      // (also when that prank ended meanwhile)
   setFace(Expression::Neutral, 300);
 }
 
@@ -1253,7 +1359,7 @@ void Brain::enterHeld(uint32_t now) {
   setFace(Expression::Angry, 150);
   r_.motion.cancelManeuver();
   r_.motion.stop();
-  r_.motion.startManeuver(Maneuver::Wiggle, 0);    // wheels spin in the air
+  if (cfg_.wheelsEnabled) r_.motion.startManeuver(Maneuver::Wiggle, 0);   // wheels spin in the air
   r_.audio.play(Sound::ChirpDown, false);
 }
 
@@ -1305,18 +1411,22 @@ void Brain::enterLowBattery(uint32_t now) {
 void Brain::enterCritical(uint32_t now) {
   if (criticalSaid_) return;
   criticalSaid_ = true;
+  criticalAt_ = now;                               // powerLayer() requests deep sleep after the goodbye
+  criticalQuiet_ = critStored_;                    // said before the last deep sleep: not again
   if (state_ == State::Sleep) sleepByCommand_ = false;
   preempt(now);
   setState(State::LowBattery, now);
   nextYawnAt_ = now + 10u * kYawnMaxMs;            // no more complaints, this is goodbye
-  r_.comms.telegram(kTelegramDying);
   r_.face.setScreen(true);
   setFace(Expression::Sleepy, 400);
-  r_.audio.play(Sound::Yawn, true);
   r_.motion.gesture(Gesture::Nap);
-  deepSleepRequested_ = true;
+  if (!criticalQuiet_) {
+    r_.comms.telegram(kTelegramDying);
+    r_.audio.play(Sound::Yawn, true);
+    critStored_ = true;
+    r_.store.putI(kKeyCritSaid, 1);
+  }
   save();
-  r_.power.requestDeepSleep(kDeepSleepWakeMs);
 }
 
 void Brain::enterSleep(uint32_t now, bool byCommand) {
@@ -1325,6 +1435,9 @@ void Brain::enterSleep(uint32_t now, bool byCommand) {
   setState(State::Sleep, now);
   sleepAt_ = now;
   sleepByCommand_ = byCommand;
+  // Somebody is (or just was) here: the deep-sleep delay counts from now, not from the last
+  // time the owner left hours ago.
+  if (byCommand || ownerHere_) ownerLeftAt_ = now;
   setFace(Expression::Asleep, 800);
   r_.face.setScreen(false);
   r_.motion.cancelManeuver();
@@ -1344,8 +1457,7 @@ void Brain::wake(uint32_t now) {
   r_.audio.play(Sound::ChirpUp, false);
   nextBlinkAt_ = now + 1500;
   nextIdleAt_ = now + 4000;
-  scheduleNext(now);
-  if (s_.vbat > 0.5f && s_.vbat < VBAT_LOW && !s_.charging) enterLowBattery(now);
+  scheduleNext(now);                               // a low battery is picked up by powerLayer()
 }
 
 }  // namespace troll

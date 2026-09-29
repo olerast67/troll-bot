@@ -247,6 +247,7 @@ struct FakePrank : Prank {
   float    scoreValue = 1.0f;
   uint8_t  minTox = 1;
   bool     owner = true, wheels = false, hid = false, tg = false, noise = true;
+  bool     inBackground = false;
   uint32_t cooldown = 60u * 1000u;
   uint32_t window = 20000;
   int      ticksToRun = 0;
@@ -272,6 +273,7 @@ struct FakePrank : Prank {
   bool     needsHid() const override { return hid; }
   bool     needsTelegram() const override { return tg; }
   bool     makesNoise() const override { return noise; }
+  bool     background() const override { return inBackground; }
   uint32_t cooldownMs() const override { return cooldown; }
   uint32_t reactionWindowMs() const override { return window; }
 

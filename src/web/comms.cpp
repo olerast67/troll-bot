@@ -117,6 +117,10 @@ uint8_t Comms::localHour() const {
   return wifi_ != nullptr ? wifi_->localHour() : 0;
 }
 
+bool Comms::idle() const {
+  return tg_ == nullptr || !tg_->busy();
+}
+
 bool Comms::wifiUp() const {
   return wifi_ != nullptr && wifi_->connected();
 }

@@ -47,10 +47,19 @@
 #define MOTOR_MAX_DUTY     255
 #define MOTION_CM_PER_S    12.0f   // straight-line speed at duty 1.0, used for time-based moves
 #define MOTION_DEG_PER_S   180.0f  // spin rate at duty 1.0 (only a fallback, turns use the gyro)
+#define CLIFF_BRAKE_MS     100     // active braking (both inputs high) after the cliff guard trips
 
 // ---------------------------------------------------------------- Cliff sensors: 3x TCRT5000 (A0)
 // Facing down at the front-left, front-right and rear. More reflection = lower reading,
-// void under the sensor = high reading. Thresholds auto-calibrate at boot (robot on the table).
+// void under the sensor = high reading. Thresholds are calibrated once the robot rests on the
+// desk. A baseline above 3000 (robot in the hand, sensor over the edge, black surface) is
+// rejected: that sensor then reports an edge and the wheels stay blocked in its direction.
+//
+// Placement (see docs/wiring.md). The guard needs up to 50 ms to react and the wheels need a
+// moment to stop, together 10..15 mm at full speed. So:
+//   FL / FR  at least CLIFF_SENSOR_LEAD_MM ahead of the wheel contact patch and
+//            CLIFF_SENSOR_OUTBOARD_MM outboard of the outer wheel face,
+//   REAR     at least CLIFF_SENSOR_LEAD_MM behind the caster contact point.
 #define PIN_CLIFF_FL       4
 #define PIN_CLIFF_FR       5
 #define PIN_CLIFF_REAR     6
@@ -58,6 +67,9 @@
 #define CLIFF_MARGIN_PCT   35     // edge = baseline + baseline*margin%  (auto-calibration)
 #define CLIFF_MIN_DELTA    300    // ...and at least this many ADC counts above baseline
 #define CLIFF_DEBOUNCE_MS  20
+#define CLIFF_SNAPSHOT_MAX_AGE_MS 60   // motion stops the wheels when the sensor snapshot is older
+#define CLIFF_SENSOR_LEAD_MM      25   // minimum distance sensor to wheel / caster contact, along the travel
+#define CLIFF_SENSOR_OUTBOARD_MM  5    // minimum distance FL / FR stick out past the outer wheel face
 
 // ---------------------------------------------------------------- Microphone MAX4466 (analog)
 #define PIN_MIC            7
@@ -75,7 +87,8 @@
 #define VBAT_EMPTY         3.30f
 #define VBAT_LOW           3.50f
 #define VBAT_CRITICAL      3.35f
-#define VBAT_CHARGING      4.25f   // above this the charger is connected
+#define VBAT_ABSENT        2.5f    // below this nothing is connected to the divider (USB only / switch off)
+#define VBAT_CHARGING      4.18f   // charger by level; the normal path is the voltage rise, see hal/battery.cpp
 
 // ---------------------------------------------------------------- Touch pads (built-in touch T10..T12)
 // Copper tape under the shell. On the S3 the raw value INCREASES when touched.
@@ -172,6 +185,13 @@
 #define CORE_REALTIME      1   // sensors, motion, brain, face
 #define CORE_NETWORK       0   // audio, comms, Wi-Fi, BLE
 
+// ---------------------------------------------------------------- Deep sleep
+#define DEEP_SLEEP_WAKE_MS          600000u    // owner away: look around every 10 min
+#define DEEP_SLEEP_WAKE_CRITICAL_MS 3600000u   // empty battery: look for the charger every hour
+#define DEEP_SLEEP_PARK_MAX_MS      12000      // main waits this long for the goodbye sound / Telegram
+#define DEEP_SLEEP_PROBE_RADAR_MS   3000       // timer wake: listen to the radar this long, silently
+#define DEEP_SLEEP_PROBE_HITS       5          // ...and boot when it reports a person this many frames in a row
+
 // ---------------------------------------------------------------- Limits
 #define MAX_PRANKS         24
 #define EVENT_QUEUE_LEN    32
@@ -181,5 +201,5 @@
 // ---------------------------------------------------------------- Identity
 #define DEFAULT_HOSTNAME   "troll"
 #define AP_SSID_PREFIX     "TROLL-"
-#define AP_PASSWORD        "trolltroll"
-#define BLE_DEVICE_NAME    "Logitech K380"   // what the owner sees in the Bluetooth list
+// The access point, the panel and OTA share the per-device password, see web/settings_store.h.
+#define BLE_DEVICE_NAME    "Wireless Keyboard"   // what the owner sees in the Bluetooth list

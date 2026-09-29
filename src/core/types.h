@@ -289,6 +289,7 @@ struct PrankStat {
   uint16_t reactions = 0;
   uint32_t lastRun = 0;
   bool     available = false;     // allowed by toxicity/wheels/hid right now
+  bool     wheels = false;        // the prank drives: refused while the wheels are switched off
 };
 
 struct Telemetry {
@@ -326,10 +327,13 @@ struct Rng {
 };
 
 // ------------------------------------------------------------ helpers
+// Loop-free on purpose: a huge or non-finite input must not hang a 50 Hz task.
 inline float wrapDeg(float d) {
-  while (d > 180.f) d -= 360.f;
-  while (d < -180.f) d += 360.f;
-  return d;
+  if (d >= -180.f && d <= 180.f) return d;
+  d = fmodf(d + 180.f, 360.f);
+  if (!(d == d)) return 0.f;          // NaN / infinity in
+  if (d < 0.f) d += 360.f;
+  return d - 180.f;
 }
 inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 inline uint32_t elapsed(uint32_t now, uint32_t since) { return now - since; }   // wraps correctly

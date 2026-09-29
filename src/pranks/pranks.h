@@ -124,6 +124,7 @@ class CatMugPrank final : public Prank {
 class SmokeDetPrank final : public Prank {
  public:
   const char* name() const override { return "smoke_det"; }
+  bool     background() const override { return true; }
   const char* title() const override { return "Датчик дыма"; }
   uint32_t cooldownMs() const override { return 60u * 60u * 1000u; }
   uint32_t reactionWindowMs() const override { return 26u * 60u * 1000u; }
@@ -135,9 +136,13 @@ class SmokeDetPrank final : public Prank {
  private:
   enum class Step : uint8_t { Waiting, Paused, Resuming, Done };
   void scheduleChirp(Ctx& c);
+  void rebase(const Ctx& c);
+  bool ownerNear(const Ctx& c, bool paused) const;
+  void pause(Ctx& c);
   Step     step_ = Step::Done;
-  Timer    end_, chirp_, resume_;
+  Timer    end_, chirp_, resume_, rebase_;
   uint16_t chirps_ = 0;
+  uint16_t baseCm_ = 0;          // radar distance the owner normally sits at, 0 = unknown
   bool     tofUsable_ = true;
 };
 
@@ -146,6 +151,7 @@ class SmokeDetPrank final : public Prank {
 class NearRhythmPrank final : public Prank {
  public:
   const char* name() const override { return "near_rhythm"; }
+  bool     background() const override { return true; }
   const char* title() const override { return "Почти ритм"; }
   uint32_t cooldownMs() const override { return 60u * 60u * 1000u; }
   uint32_t reactionWindowMs() const override { return 13u * 60u * 1000u; }
@@ -253,6 +259,7 @@ class StarePrank final : public Prank {
 class DodgePrank final : public Prank {
  public:
   const char* name() const override { return "dodge"; }
+  bool     background() const override { return true; }
   const char* title() const override { return "Уворачивается"; }
   bool     needsWheels() const override { return true; }
   uint32_t cooldownMs() const override { return 30u * 60u * 1000u; }
@@ -277,6 +284,7 @@ class DodgePrank final : public Prank {
 class EchoPrank final : public Prank {
  public:
   const char* name() const override { return "echo"; }
+  bool     background() const override { return true; }
   const char* title() const override { return "Эхо"; }
   uint32_t cooldownMs() const override { return 30u * 60u * 1000u; }
   uint32_t reactionWindowMs() const override { return 330000; }
@@ -301,6 +309,7 @@ class EchoPrank final : public Prank {
 class MimicPrank final : public Prank {
  public:
   const char* name() const override { return "mimic"; }
+  bool     background() const override { return true; }
   const char* title() const override { return "Передразнивает"; }
   uint32_t cooldownMs() const override { return 30u * 60u * 1000u; }
   uint32_t reactionWindowMs() const override { return 330000; }
@@ -314,6 +323,8 @@ class MimicPrank final : public Prank {
   Step     step_ = Step::Done;
   Timer    end_, yap_, t_;
   uint32_t silentAt_ = 0;
+  uint32_t episodeAt_ = 0;       // when the current mocking episode began
+  uint32_t quietAt_ = 0;         // last moment our own sound was playing
   bool     silentTracking_ = false;
   uint8_t  episodes_ = 0;
 };
@@ -323,6 +334,7 @@ class MimicPrank final : public Prank {
 class FakeNotifPrank final : public Prank {
  public:
   const char* name() const override { return "fake_notif"; }
+  bool     background() const override { return true; }
   const char* title() const override { return "Уведомление"; }
   uint32_t cooldownMs() const override { return 45u * 60u * 1000u; }
   uint32_t reactionWindowMs() const override { return 630000; }
@@ -370,6 +382,7 @@ class SneakPrank final : public Prank {
 class CapsLockPrank final : public Prank {
  public:
   const char* name() const override { return "capslock"; }
+  bool     background() const override { return true; }
   const char* title() const override { return "Caps Lock"; }
   uint8_t  minToxicity() const override { return 2; }
   bool     needsHid() const override { return true; }
@@ -432,8 +445,9 @@ class NoOffPrank final : public Prank {
   void payoff(Ctx& c);
   Step    step_ = Step::Done;
   Timer   t_, wait_;
-  bool    prevBtn_ = false;
-  uint8_t presses_ = 0;
+  bool     prevBtn_ = false;
+  uint8_t  presses_ = 0;
+  uint32_t startedAt_ = 0;
 };
 
 }  // namespace troll

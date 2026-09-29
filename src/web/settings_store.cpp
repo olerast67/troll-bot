@@ -1,15 +1,37 @@
 // Troll Bot — NVS persistence: the Settings blob (namespace "cfg") and the brain's
 // key/value store (namespace "brain", IStore).
 #include "settings_store.h"
+#include <esp_random.h>
+#include <memory>
+#include <new>
 
 namespace troll {
 
 namespace {
+// The blob is the version byte followed by struct Settings as it is in memory. The layout is
+// APPEND-ONLY: new fields go to the end of the struct and keep SETTINGS_VERSION, so a blob
+// written by an older firmware (shorter) or a newer one (longer) still loads. Bump the version
+// only for an incompatible change (field removed, resized or reordered) and add a converter.
 constexpr uint8_t     SETTINGS_VERSION = 1;
 constexpr const char* CFG_NAMESPACE    = "cfg";
 constexpr const char* CFG_KEY          = "blob";
+constexpr const char* PASSWORD_KEY     = "devpw";
 constexpr const char* BRAIN_NAMESPACE  = "brain";
 constexpr size_t      BLOB_SIZE        = 1 + sizeof(Settings);   // version byte + struct
+constexpr size_t      BLOB_MAX_SIZE    = 2048;                   // sanity limit for a stored blob
+constexpr size_t      PASSWORD_LEN     = 10;
+// No i, l, o, 0, 1: the password is read from a 128 px screen and typed on a phone.
+constexpr char        PASSWORD_CHARS[] = "abcdefghjkmnpqrstuvwxyz23456789";
+
+char devicePassword_[PASSWORD_LEN + 1] = {0};
+
+bool passwordLooksValid(const char* s) {
+  if (strlen(s) != PASSWORD_LEN) return false;
+  for (size_t i = 0; i < PASSWORD_LEN; i++) {
+    if (strchr(PASSWORD_CHARS, s[i]) == nullptr) return false;
+  }
+  return true;
+}
 
 // Make sure every string in a freshly loaded struct is terminated, whatever the flash held.
 void terminateStrings(Settings& s) {
@@ -65,26 +87,41 @@ bool loadSettings(Settings& s) {
     log_i("settings: no saved settings, using defaults");
     return false;
   }
-  const size_t stored = p.getBytesLength(CFG_KEY);
-  if (stored != BLOB_SIZE) {
-    if (stored != 0) log_w("settings: blob size %u, expected %u — keeping defaults", (unsigned)stored, (unsigned)BLOB_SIZE);
+  const size_t stored = p.isKey(CFG_KEY) ? p.getBytesLength(CFG_KEY) : 0;
+  if (stored < 2 || stored > BLOB_MAX_SIZE) {
+    if (stored != 0) log_w("settings: blob size %u is not usable — keeping defaults", (unsigned)stored);
     else             log_i("settings: no saved settings, using defaults");
     p.end();
     return false;
   }
-  uint8_t buf[BLOB_SIZE];
-  const size_t got = p.getBytes(CFG_KEY, buf, sizeof(buf));
+  std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[stored]);
+  if (!buf) {
+    log_e("settings: no memory for a %u byte blob — keeping defaults", (unsigned)stored);
+    p.end();
+    return false;
+  }
+  const size_t got = p.getBytes(CFG_KEY, buf.get(), stored);
   p.end();
-  if (got != BLOB_SIZE) {
-    log_w("settings: short read (%u) — keeping defaults", (unsigned)got);
+  if (got != stored) {
+    log_w("settings: short read (%u of %u) — keeping defaults", (unsigned)got, (unsigned)stored);
     return false;
   }
   if (buf[0] != SETTINGS_VERSION) {
     log_w("settings: version %u, firmware expects %u — keeping defaults", buf[0], SETTINGS_VERSION);
     return false;
   }
-  memcpy(&s, buf + 1, sizeof(Settings));
+  // Append-only layout: take what both sides know. Fields this firmware added after the blob
+  // was written keep the values the caller passed in (the defaults); fields written by a newer
+  // firmware are ignored.
+  const size_t have = stored - 1;
+  const size_t take = have < sizeof(Settings) ? have : sizeof(Settings);
+  memcpy(&s, buf.get() + 1, take);
+  if (stored != BLOB_SIZE) {
+    log_w("settings: blob is %u bytes, this firmware uses %u — took the first %u, the rest are defaults",
+          (unsigned)stored, (unsigned)BLOB_SIZE, (unsigned)take);
+  }
   terminateStrings(s);
+  s.filmMode = false;   // a session flag: never survives a reboot, whatever the flash held
   log_i("settings: loaded (toxicity %u, host '%s', wifi '%s')", s.toxicity, s.hostname, s.wifiSsid);
   return true;
 }
@@ -95,9 +132,13 @@ bool saveSettings(const Settings& s) {
     log_e("settings: cannot open namespace '%s'", CFG_NAMESPACE);
     return false;
   }
+  // Film mode is a session flag: it is never written as ON, so a save made while filming
+  // (settings form, cliff calibration, HID pairing) cannot switch quiet hours off for good.
+  Settings stored = s;
+  stored.filmMode = false;
   uint8_t buf[BLOB_SIZE];
   buf[0] = SETTINGS_VERSION;
-  memcpy(buf + 1, &s, sizeof(Settings));
+  memcpy(buf + 1, &stored, sizeof(Settings));
   const size_t written = p.putBytes(CFG_KEY, buf, sizeof(buf));
   p.end();
   if (written != BLOB_SIZE) {
@@ -111,9 +152,37 @@ bool saveSettings(const Settings& s) {
 void resetSettings() {
   Preferences p;
   if (!p.begin(CFG_NAMESPACE, false)) return;
-  p.clear();
+  if (p.isKey(CFG_KEY)) p.remove(CFG_KEY);   // the device password stays
   p.end();
   log_i("settings: reset to defaults (takes effect after reboot)");
+}
+
+// ------------------------------------------------------------------ device password ("cfg")
+
+const char* devicePassword() {
+  if (devicePassword_[0] != 0) return devicePassword_;
+
+  char pw[PASSWORD_LEN + 1] = {0};
+  Preferences p;
+  const bool open = p.begin(CFG_NAMESPACE, false);
+  if (open && p.isKey(PASSWORD_KEY)) p.getString(PASSWORD_KEY, pw, sizeof(pw));
+  pw[PASSWORD_LEN] = 0;
+  if (!passwordLooksValid(pw)) {
+    for (size_t i = 0; i < PASSWORD_LEN; i++) {
+      pw[i] = PASSWORD_CHARS[esp_random() % (sizeof(PASSWORD_CHARS) - 1)];
+    }
+    pw[PASSWORD_LEN] = 0;
+    if (!open || p.putString(PASSWORD_KEY, pw) != PASSWORD_LEN) {
+      log_e("settings: cannot store the device password, it will change on the next boot");
+    } else {
+      log_i("settings: new device password generated");
+    }
+  }
+  if (open) p.end();
+  memcpy(devicePassword_, pw, sizeof(devicePassword_));
+  // The serial console is the fallback for a robot whose screen does not work yet.
+  log_i("settings: device password '%s' (panel login, access point, OTA)", devicePassword_);
+  return devicePassword_;
 }
 
 }  // namespace troll

@@ -87,6 +87,14 @@ void Mic::update(uint32_t now) {
   }
 }
 
+void Mic::mute(uint32_t now) {
+  env_ = peak_ = prevEnv_ = 0;
+  loud_ = talking_ = clap_ = false;
+  loudSince_ = talkSince_ = lastSpike_ = 0;
+  lastClapAt_ = now ? now : 1;          // the tail of our own sound is not a clap either
+  if (!silent_) silentSince_ = 0;       // the quiet period starts over once we shut up
+}
+
 bool Mic::takeClap() {
   const bool c = clap_;
   clap_ = false;

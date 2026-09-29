@@ -11,8 +11,21 @@ namespace troll {
 
 namespace {
 constexpr float    RAD_TO_DEG_F        = 57.2957795f;
-constexpr float    STILL_ACCEL_TOL_G   = 0.08f;   // | |g| - 1 | below this counts as resting
-constexpr uint32_t STILL_SETTLE_MS     = 500;     // still this long before the bias tracker runs
+constexpr float    STILL_ACCEL_TOL_G   = 0.08f;   // each acceleration axis stays within this span
+constexpr float    STILL_ACCEL_BAND_G  = 0.20f;   // ...and |g| this close to 1 g (allows sensor offset)
+constexpr float    STILL_MAX_RAW_DPS   = 25.0f;   // a steady raw rate above any possible bias is a turn
+constexpr uint32_t STILL_RUN_MIN_MS    = 200;     // steady this long before it counts as still
+constexpr uint32_t STILL_SETTLE_MS     = 1000;    // still this long before the bias tracker runs
+constexpr float    ON_DESK_MIN_AZ      = 0.70f;   // resting the right way up (tilt below 45 deg)
+constexpr uint32_t BOOT_REST_MS        = 1500;    // begin(): at rest this long = put down
+constexpr uint32_t BOOT_REST_TIMEOUT_MS = 6000;   // begin(): give up waiting, calibrate later
+constexpr uint32_t CLIFF_CAL_REST_MS   = 2000;    // automatic cliff calibration needs this much rest
+constexpr uint32_t CLIFF_CAL_RETRY_MS  = 3000;    // first retry on the same spot; doubles up to...
+constexpr uint32_t CLIFF_CAL_RETRY_MAX_MS = 60000;
+constexpr uint32_t CLIFF_FAULT_REST_MS = 5000;    // all void but resting this long = sensors are wrong
+constexpr uint32_t CLIFF_FAULT_MOVE_MS = 400;     // moving this long ends the fault (picked up for real)
+constexpr uint32_t MIC_SELF_NOISE_HOLD_MS = 400;  // mic stays muted this long after our own noise
+constexpr uint32_t RADAR_SELF_MOTION_HOLD_MS = 1500;   // radar verdict frozen this long after driving
 constexpr uint32_t STILL_RECENT_MS     = 100;     // a bump must hit a robot that was still this recently
 constexpr uint32_t LIFT_CONFIRM_MS     = 150;
 constexpr uint32_t BUMP_RATE_MS        = 1000;
@@ -26,7 +39,6 @@ constexpr uint32_t CAL_WAIT_MS         = 3000;    // how long a caller waits for
 constexpr uint32_t CAL_POLL_MS         = 20;
 
 inline uint32_t nz(uint32_t t) { return t ? t : 1; }   // timestamps use 0 as "not set"
-inline float max3(float a, float b, float c) { return a > b ? (a > c ? a : c) : (b > c ? b : c); }
 
 const Ev TOUCH_PRESS[TOUCH_COUNT]   = {Ev::TouchHead, Ev::TouchBack, Ev::TouchNose};
 const Ev TOUCH_RELEASE[TOUCH_COUNT] = {Ev::TouchHeadRelease, Ev::TouchBackRelease, Ev::TouchNoseRelease};
@@ -39,24 +51,46 @@ bool SensorHub::begin(Settings& cfg) {
   pinMode(PIN_FAKE_BUTTON, INPUT_PULLUP);
 
   const bool imuOk = imu_.begin();
-  touch_.begin(cfg.touchThresholdPct);
-  cliff_.begin(cfg.cliffThreshold);
-  storeCliffThresholds();
   mic_.begin();
   batt_.begin();
   const bool tofOk = tof_.begin();
   radar_.begin();
 
+  // The real power switch is underneath: right now the robot is most likely in a hand. Nothing
+  // that needs the desk (cliff baseline, gyro bias) or free pads (touch baseline) is measured
+  // before it has been put down.
+  bool rested = true;
   if (imuOk) {
-    log_i("sensors: calibrating gyro (%u samples), keep the robot still", (unsigned)IMU_GYRO_CAL_SAMPLES);
-    imu_.calibrateGyro(IMU_GYRO_CAL_SAMPLES);
+    log_i("sensors: waiting for the robot to be put down (up to %u ms)", (unsigned)BOOT_REST_TIMEOUT_MS);
+    rested = waitForRest(BOOT_REST_TIMEOUT_MS);
+    if (rested) {
+      log_i("sensors: calibrating gyro (%u samples), keep the robot still", (unsigned)IMU_GYRO_CAL_SAMPLES);
+      imu_.calibrateGyro(IMU_GYRO_CAL_SAMPLES);   // if rejected, the bias tracker takes over at rest
+    } else {
+      log_w("sensors: the robot did not come to rest — gyro and cliff calibration postponed to the first rest");
+    }
   }
-  log_i("sensors: imu %s | tof %s | radar decided after %u ms | touch, cliff, mic, battery ok (%.2f V, %u%%)",
-        imuOk ? "ok" : "MISSING", tofOk ? "ok" : "MISSING", (unsigned)RADAR_TIMEOUT_MS, batt_.volts(),
-        batt_.percent());
+  touch_.begin(cfg.touchThresholdPct);
+  touchPctSeen_ = cfg.touchThresholdPct;
+  // Settings::cliffThreshold stays what the user chose (0 = automatic): it is never overwritten
+  // with the values of this particular boot, only by an explicit calibrateCliff().
+  cliff_.begin(cfg.cliffThreshold, rested);
+  for (uint8_t i = 0; i < CLIFF_COUNT; i++) cliffCfgSeen_[i] = cfg.cliffThreshold[i];
+  restFault_ = false;
+  cliffRecalWanted_ = false;
+  restSince_ = voidRestSince_ = movingSince_ = 0;
+  cliffCalAt_ = cliffCalRest_ = 0;
+  cliffCalRetryMs_ = CLIFF_CAL_RETRY_MS;
+
+  log_i("sensors: imu %s | tof %s | radar decided after %u ms | cliff %s | battery %s (%.2f V, %u%%)",
+        imuOk ? "ok" : "MISSING", tofOk ? "ok" : "MISSING", (unsigned)RADAR_TIMEOUT_MS,
+        cliff_.allCalibrated() ? "ok" : "NOT CALIBRATED, wheels blocked", batt_.present() ? "ok" : "not connected",
+        batt_.volts(), batt_.percent());
 
   snap_ = SensorSnapshot{};
-  snap_.vbat     = batt_.volts();
+  // Without a battery on the divider the pin reads noise; publish 0 V ("no battery") so nobody
+  // mistakes it for an empty cell.
+  snap_.vbat     = batt_.present() ? batt_.volts() : 0.0f;
   snap_.battPct  = batt_.percent();
   snap_.charging = batt_.charging();
   snap_.still    = true;
@@ -82,6 +116,13 @@ void SensorHub::startTask() {
   }
 }
 
+void SensorHub::stopTask() {
+  if (taskHandle_ == nullptr || xTaskGetCurrentTaskHandle() == taskHandle_) return;
+  stopReq_ = true;                      // the task parks itself between two ticks (no bus held)
+  for (uint8_t i = 0; i < 10 && !stopped_; i++) vTaskDelay(pdMS_TO_TICKS(10));
+  if (!stopped_) log_w("sensors: task did not park in time");
+}
+
 void SensorHub::taskEntry(void* self) {
   static_cast<SensorHub*>(self)->loop();
   vTaskDelete(nullptr);
@@ -93,7 +134,14 @@ void SensorHub::loop() {
   uint32_t prev = millis();
   for (;;) {
     vTaskDelayUntil(&last, period);
-    if (serviceRequests()) {
+    if (stopReq_) {
+      stopped_ = true;
+      vTaskSuspend(nullptr);            // deep sleep follows; never resumed
+    }
+    applySettings();
+    bool blocked = serviceRequests();
+    if (!blocked) blocked = autoCalibrateCliff(millis());
+    if (blocked) {
       last = xTaskGetTickCount();   // do not "catch up" after a blocking calibration
       prev = millis();
     }
@@ -124,13 +172,126 @@ SensorSnapshot SensorHub::snapshot() const {
 
 void SensorHub::setMotorsBusy(bool b) { motorsBusy_ = b; }
 
+void SensorHub::setSelfNoise(NoiseSource src, bool on) {
+  const uint8_t i = (uint8_t)src;
+  if (i < (uint8_t)NoiseSource::_Count) noise_[i] = on;
+}
+
+// ------------------------------------------------------------------ rest detection
+
+// "Not being moved", decided without the gyro bias estimate: a quiet run lasts as long as every
+// raw gyro rate stays within a span of IMU_STILL_GYRO_DPS and every acceleration axis within
+// STILL_ACCEL_TOL_G. A constant offset (a wrong or missing bias, an accelerometer that reads
+// 1.05 g) does not matter; the slow wander and the tremor of a hand do end the run.
+// Must be called once per IMU sample.
+bool SensorHub::imuQuiet(const ImuSample& s, uint32_t now) {
+  float b[3];
+  imu_.bias(b[0], b[1], b[2]);
+  const float v[6] = {s.gx + b[0], s.gy + b[1], s.gz + b[2], s.ax, s.ay, s.az};
+
+  bool steady = runSince_ != 0;
+  float lo[6] = {0, 0, 0, 0, 0, 0}, hi[6] = {0, 0, 0, 0, 0, 0};
+  for (uint8_t i = 0; i < 6 && steady; i++) {
+    lo[i] = v[i] < runLo_[i] ? v[i] : runLo_[i];
+    hi[i] = v[i] > runHi_[i] ? v[i] : runHi_[i];
+    if (hi[i] - lo[i] > (i < 3 ? IMU_STILL_GYRO_DPS : STILL_ACCEL_TOL_G)) steady = false;
+  }
+  if (!steady) {                        // moved: a new run starts from this sample
+    for (uint8_t i = 0; i < 6; i++) runLo_[i] = runHi_[i] = v[i];
+    runSince_ = nz(now);
+    return false;
+  }
+  for (uint8_t i = 0; i < 6; i++) {
+    runLo_[i] = lo[i];
+    runHi_[i] = hi[i];
+  }
+  if (now - runSince_ < STILL_RUN_MIN_MS) return false;
+
+  const float gmag = sqrtf(s.ax * s.ax + s.ay * s.ay + s.az * s.az);
+  return fabsf(gmag - 1.0f) < STILL_ACCEL_BAND_G && fabsf(v[0]) < STILL_MAX_RAW_DPS &&
+         fabsf(v[1]) < STILL_MAX_RAW_DPS && fabsf(v[2]) < STILL_MAX_RAW_DPS;
+}
+
+bool SensorHub::waitForRest(uint32_t timeoutMs) {
+  const uint32_t start = millis();
+  uint32_t restAt = 0;
+  runSince_ = 0;
+  for (;;) {
+    const uint32_t now = millis();
+    if (now - start >= timeoutMs) return false;
+    ImuSample s;
+    if (imu_.read(s) && imuQuiet(s, now) && s.az > ON_DESK_MIN_AZ) {
+      if (restAt == 0) restAt = nz(now);
+      if (now - restAt >= BOOT_REST_MS) return true;
+    } else {
+      restAt = 0;
+    }
+    delay(10);
+  }
+}
+
+// ------------------------------------------------------------------ settings changed by the panel
+
+void SensorHub::applySettings() {
+  if (cfg_ == nullptr) return;
+  const uint16_t pct = cfg_->touchThresholdPct;
+  if (pct != touchPctSeen_) {
+    touchPctSeen_ = pct;
+    touch_.setThresholdPct(pct);
+    log_i("sensors: touch threshold now %u%%", (unsigned)touch_.thresholdPct());
+  }
+  for (uint8_t i = 0; i < CLIFF_COUNT; i++) {
+    const uint16_t t = cfg_->cliffThreshold[i];
+    if (t == cliffCfgSeen_[i]) continue;
+    cliffCfgSeen_[i] = t;
+    cliff_.setThreshold(i, t);          // 0 = back to automatic, calibrated at the next rest
+    cliffCalAt_ = 0;
+    log_i("sensors: cliff threshold %u now %u%s", (unsigned)i, (unsigned)t, t ? "" : " (automatic)");
+  }
+}
+
+// ------------------------------------------------------------------ automatic cliff calibration
+
+// Runs in the sensor task while the robot rests on the desk: makes up for a boot calibration
+// that was postponed or rejected, and repairs automatic thresholds that turned out wrong for
+// the surface the robot stands on now. Fixed (user) thresholds are never touched.
+bool SensorHub::autoCalibrateCliff(uint32_t now) {
+  if (!cliff_.anyAutomatic()) return false;
+  if (cliff_.allCalibrated() && !cliffRecalWanted_) return false;
+  if (motorsBusy_ || restSince_ == 0 || now - restSince_ < CLIFF_CAL_REST_MS) return false;
+  if (cliffCalAt_ != 0) {
+    if (cliffCalRest_ != restSince_) cliffCalRetryMs_ = CLIFF_CAL_RETRY_MS;   // moved since: a new spot
+    if (now - cliffCalAt_ < cliffCalRetryMs_) return false;
+  }
+  cliffCalAt_   = nz(now);
+  cliffCalRest_ = restSince_;
+  cliffRecalWanted_ = false;
+  log_i("sensors: automatic cliff calibration");
+  if (cliff_.calibrateAuto()) {
+    cliffCalRetryMs_ = CLIFF_CAL_RETRY_MS;
+  } else {
+    if (cliffCalRetryMs_ < CLIFF_CAL_RETRY_MAX_MS) cliffCalRetryMs_ *= 2;
+    log_w("sensors: cliff calibration rejected — wheels stay blocked; put the robot on the desk "
+          "(next try in %u s)", (unsigned)(cliffCalRetryMs_ / 1000));
+  }
+  return true;
+}
+
 // ------------------------------------------------------------------ requests from other tasks
 
 bool SensorHub::serviceRequests() {
   bool blocked = false;
+  if (motorsBusy_ && (cliffCalReq_ || touchCalReq_)) {
+    // The wheels started between the request and now: refuse, the caller reports it.
+    log_w("sensors: calibration refused, the wheels are turning");
+    calRefused_ = true;
+    cliffCalReq_ = false;
+    touchCalReq_ = false;
+    return false;
+  }
   if (cliffCalReq_) {
     log_i("sensors: cliff calibration requested");
-    cliff_.calibrateOnTable();
+    if (!cliff_.calibrateOnTable()) log_w("sensors: cliff calibration rejected for at least one sensor");
     storeCliffThresholds();
     cliffCalReq_ = false;
     blocked = true;
@@ -146,34 +307,61 @@ bool SensorHub::serviceRequests() {
 
 void SensorHub::storeCliffThresholds() {
   if (cfg_ == nullptr) return;
-  for (uint8_t i = 0; i < CLIFF_COUNT; i++) cfg_->cliffThreshold[i] = cliff_.threshold(i);
+  for (uint8_t i = 0; i < CLIFF_COUNT; i++) {
+    // A rejected sensor has threshold 0, which in the settings means "automatic".
+    const uint16_t t = cliff_.calibrated(i) ? cliff_.threshold(i) : 0;
+    cliffCfgSeen_[i]        = t;        // already in effect: applySettings() has nothing to do
+    cfg_->cliffThreshold[i] = t;
+  }
+  restFault_ = false;
+  voidRestSince_ = 0;
 }
 
-void SensorHub::calibrateCliff() {
+bool SensorHub::calibrateCliff() {
+  if (motorsBusy_) {
+    log_w("sensors: cliff calibration refused, the wheels are turning");
+    return false;
+  }
   // The ADC belongs to the sensor task; hand the job over and wait unless we are that task
   // (or it is not running yet).
   if (taskHandle_ == nullptr || xTaskGetCurrentTaskHandle() == taskHandle_) {
-    cliff_.calibrateOnTable();
+    if (!cliff_.calibrateOnTable()) log_w("sensors: cliff calibration rejected for at least one sensor");
     storeCliffThresholds();
-    return;
+    return true;
   }
+  calRefused_ = false;
   cliffCalReq_ = true;
   for (uint32_t waited = 0; cliffCalReq_ && waited < CAL_WAIT_MS; waited += CAL_POLL_MS) {
     vTaskDelay(pdMS_TO_TICKS(CAL_POLL_MS));
   }
-  if (cliffCalReq_) log_w("sensors: cliff calibration did not complete in time");
+  if (cliffCalReq_) {
+    cliffCalReq_ = false;               // do not let it run later, behind the caller's back
+    log_w("sensors: cliff calibration did not complete in time");
+    return false;
+  }
+  return !calRefused_;
 }
 
-void SensorHub::recalibrateTouch() {
+bool SensorHub::recalibrateTouch() {
+  if (motorsBusy_) {
+    log_w("sensors: touch calibration refused, the wheels are turning");
+    return false;
+  }
   if (taskHandle_ == nullptr || xTaskGetCurrentTaskHandle() == taskHandle_) {
     touch_.recalibrate();
-    return;
+    return true;
   }
+  calRefused_ = false;
   touchCalReq_ = true;
   for (uint32_t waited = 0; touchCalReq_ && waited < CAL_WAIT_MS; waited += CAL_POLL_MS) {
     vTaskDelay(pdMS_TO_TICKS(CAL_POLL_MS));
   }
-  if (touchCalReq_) log_w("sensors: touch calibration did not complete in time");
+  if (touchCalReq_) {
+    touchCalReq_ = false;
+    log_w("sensors: touch calibration did not complete in time");
+    return false;
+  }
+  return !calRefused_;
 }
 
 void SensorHub::resetHeading() { headingResetReq_ = true; }
@@ -197,12 +385,13 @@ void SensorHub::fuse(uint32_t now, float dtS) {
     snap_.gx = s.gx; snap_.gy = s.gy; snap_.gz = s.gz;
 
     const float gmag = sqrtf(s.ax * s.ax + s.ay * s.ay + s.az * s.az);
-    const float rate = max3(fabsf(s.gx), fabsf(s.gy), fabsf(s.gz));
 
     snap_.pitch = atan2f(s.ax, sqrtf(s.ay * s.ay + s.az * s.az)) * RAD_TO_DEG_F;
     snap_.roll  = atan2f(s.ay, s.az) * RAD_TO_DEG_F;
 
-    const bool quiet = fabsf(gmag - 1.0f) < STILL_ACCEL_TOL_G && rate < IMU_STILL_GYRO_DPS;
+    // Stillness must not depend on the bias estimate: a bias calibrated while the robot was
+    // being carried would otherwise keep "still" false forever and never get repaired.
+    const bool quiet = imuQuiet(s, now);
     const bool still = quiet && !motors;
     if (still) {
       if (stillSince_ == 0) stillSince_ = nz(now);
@@ -211,6 +400,11 @@ void SensorHub::fuse(uint32_t now, float dtS) {
       stillSince_ = 0;
     }
     snap_.still = still;
+    if (still && s.az > ON_DESK_MIN_AZ) {
+      if (restSince_ == 0) restSince_ = nz(now);
+    } else {
+      restSince_ = 0;
+    }
     const bool settled = still && now - stillSince_ >= STILL_SETTLE_MS;
     if (settled) {
       imu_.trackBias(s.gx, s.gy, s.gz, dtS);     // whatever is left while resting is bias
@@ -262,6 +456,9 @@ void SensorHub::fuse(uint32_t now, float dtS) {
     stillSince_    = 0;
     lowGSince_     = 0;
     shakeEnergy_   = 0;
+    // No IMU to tell a hand from the desk: "not driving" has to do for the cliff calibration.
+    if (motors) restSince_ = 0;
+    else if (restSince_ == 0) restSince_ = nz(now);
   }
   // (a single failed burst read keeps the previous IMU values)
 
@@ -271,7 +468,40 @@ void SensorHub::fuse(uint32_t now, float dtS) {
     snap_.cliff[i]    = cliff_.cliff(i);
     snap_.cliffRaw[i] = cliff_.raw(i);
   }
-  if (cliff_.all() && !snap_.freeFall && !snap_.flipped) {
+  // Plausibility: a robot that rests the right way up on something is not in the air, whatever
+  // the three sensors say (black mouse pad, thresholds from another desk). That is a sensor
+  // fault: the cliff flags keep the wheels blocked, but nobody is told "lifted".
+  const bool allVoid = cliff_.all();
+  if (imu_.ok()) {
+    if (allVoid && restSince_ != 0) {
+      if (voidRestSince_ == 0) voidRestSince_ = nz(now);
+      if (!restFault_ && now - voidRestSince_ >= CLIFF_FAULT_REST_MS) {
+        restFault_ = true;
+        movingSince_ = 0;
+        cliffRecalWanted_ = true;       // automatic thresholds get one more chance on this surface
+        log_w("sensors: all cliff sensors see void but the robot rests on something — not lifted; "
+              "thresholds are wrong for this surface (raw %u %u %u), calibrate the edge sensors",
+              (unsigned)cliff_.raw(0), (unsigned)cliff_.raw(1), (unsigned)cliff_.raw(2));
+      }
+    } else {
+      voidRestSince_ = 0;
+    }
+    if (restFault_) {
+      if (!allVoid) {
+        restFault_ = false;
+      } else if (!snap_.still && !motors) {
+        if (movingSince_ == 0) movingSince_ = nz(now);
+        if (now - movingSince_ >= CLIFF_FAULT_MOVE_MS) restFault_ = false;   // picked up for real
+      } else {
+        movingSince_ = 0;
+      }
+    }
+  } else {
+    restFault_ = false;
+    voidRestSince_ = 0;
+  }
+  // An uncalibrated sensor reports an edge to be safe; that alone is no evidence of a lift.
+  if (allVoid && cliff_.allCalibrated() && !restFault_ && !snap_.freeFall && !snap_.flipped) {
     if (liftedSince_ == 0) liftedSince_ = nz(now);
     snap_.lifted = now - liftedSince_ >= LIFT_CONFIRM_MS;
     if (snap_.lifted) lastLiftedAt_ = nz(now);
@@ -288,15 +518,21 @@ void SensorHub::fuse(uint32_t now, float dtS) {
     snap_.touchRaw[i]   = touch_.raw(i);
   }
 
-  // ---- microphone
-  mic_.update(now);
+  // ---- microphone. It shares a small shell with a buzzer, a speaker, two gear motors and six
+  // servos: while the robot makes noise itself (and a moment after) the mic is muted, so its
+  // own sounds are never taken for the owner clapping, shouting or talking.
+  bool noisy = motors;
+  for (uint8_t i = 0; i < (uint8_t)NoiseSource::_Count; i++) noisy = noisy || noise_[i];
+  if (noisy) lastNoiseAt_ = nz(now);
+  if (noisy || (lastNoiseAt_ != 0 && now - lastNoiseAt_ < MIC_SELF_NOISE_HOLD_MS)) mic_.mute(now);
+  else mic_.update(now);
   snap_.micEnvelope = mic_.envelope();
   snap_.micPeak     = mic_.peak();
   snap_.talking     = mic_.talking();
 
-  // ---- battery
-  batt_.update(now);
-  snap_.vbat     = batt_.volts();
+  // ---- battery (0 V published when nothing is connected to the divider)
+  batt_.update(now, motors);
+  snap_.vbat     = batt_.present() ? batt_.volts() : 0.0f;
   snap_.battPct  = batt_.percent();
   snap_.charging = batt_.charging();
 
@@ -308,13 +544,20 @@ void SensorHub::fuse(uint32_t now, float dtS) {
   // ---- radar: presence outlives a short loss of target (OWNER_LEFT_MS)
   radar_.update(now);
   snap_.radarOk = radar_.ok();
+  if (motors) lastMotorsAt_ = nz(now);
   if (snap_.radarOk) {
-    if (radar_.present()) {
+    // The LD2410C is meant for a fixed mount: while the robot drives or turns, every wall has
+    // relative velocity and shows up as a moving target. Freeze the verdict from before the
+    // move: a present owner stays present, an absent one stays absent.
+    const bool selfMotion = motors || (lastMotorsAt_ != 0 && now - lastMotorsAt_ < RADAR_SELF_MOTION_HOLD_MS);
+    if (selfMotion) {
+      if (snap_.ownerPresent) ownerLastSeen_ = nz(now);
+    } else if (radar_.present()) {
       ownerLastSeen_ = nz(now);
       lastOwnerDist_ = radar_.distCm();
     }
     snap_.ownerPresent = ownerLastSeen_ != 0 && now - ownerLastSeen_ < OWNER_LEFT_MS;
-    snap_.ownerMoving  = radar_.present() && radar_.moving();
+    snap_.ownerMoving  = !selfMotion && radar_.present() && radar_.moving();
     snap_.ownerDistCm  = snap_.ownerPresent ? lastOwnerDist_ : 0;
     snap_.ownerEnergy  = radar_.energy();
   } else {

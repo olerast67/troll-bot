@@ -11,6 +11,11 @@ constexpr uint32_t kYapEveryMs   = 1600;
 constexpr uint32_t kSilentMs     = 800;    // talking flag low this long = they stopped
 constexpr uint32_t kCooldownMs   = 1500;
 constexpr uint8_t  kMaxEpisodes  = 8;
+constexpr uint32_t kMaxEpisodeMs = 8000;   // one mocking episode never lasts longer
+// The speaker sits next to the mic: our own BlaBla holds `talking` up for ~0.7 s after it
+// ends (envelope decay + the mic's 500 ms release). Only repeat it when `talking` is still
+// up after a longer pause than that, i.e. when it is the owner and not our own echo.
+constexpr uint32_t kListenMs     = 900;
 }  // namespace
 
 float MimicPrank::score(const Ctx& c) const {
@@ -22,6 +27,8 @@ void MimicPrank::start(Ctx& c) {
   episodes_       = 0;
   silentTracking_ = false;
   silentAt_       = 0;
+  episodeAt_      = c.now;
+  quietAt_        = c.now;
   c.r.face.setScreen(true);
   c.r.face.setExpression(Expression::Neutral, 300);
   c.r.face.setIdle(true);
@@ -43,11 +50,26 @@ bool MimicPrank::update(Ctx& c) {
         c.r.motion.gesture(Gesture::Yap);
         c.r.audio.play(Sound::BlaBla);
         yap_.set(c.now, kYapEveryMs);
+        episodeAt_ = c.now;
+        quietAt_   = c.now;
         step_ = Step::Mocking;
       }
       break;
     case Step::Mocking:
-      if (!c.s.talking) {
+      if (c.r.audio.busy()) quietAt_ = c.now;      // our own voice: the mic hears it too
+      if (end_.due(c.now)) {
+        // The arming time is over, whatever the room sounds like.
+        c.r.face.setExpression(Expression::Neutral, 200);
+        c.r.face.lookAt(0, 0, 200);
+        t_.set(c.now, 0);
+        step_ = Step::Finish;
+      } else if (elapsed(c.now, episodeAt_) >= kMaxEpisodeMs) {
+        // A call, music, a video: do not yap along for ever.
+        c.r.face.setExpression(Expression::Neutral, 200);
+        c.r.face.lookAt(0, 0, 200);
+        t_.set(c.now, kCooldownMs);
+        step_ = Step::Cool;
+      } else if (!c.s.talking) {
         if (!silentTracking_) {
           silentTracking_ = true;
           silentAt_       = c.now;
@@ -60,10 +82,11 @@ bool MimicPrank::update(Ctx& c) {
         }
       } else {
         silentTracking_ = false;
-        if (yap_.due(c.now)) {
+        if (yap_.due(c.now) && elapsed(c.now, quietAt_) >= kListenMs) {
           c.r.motion.gesture(Gesture::Yap);
-          if (!c.r.audio.busy()) c.r.audio.play(Sound::BlaBla);
+          c.r.audio.play(Sound::BlaBla);
           yap_.set(c.now, kYapEveryMs);
+          quietAt_ = c.now;
         }
       }
       break;

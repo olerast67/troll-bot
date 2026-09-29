@@ -1,11 +1,12 @@
 // Troll Bot — deep sleep with wake on the head touch pad or a timer. Implements IPower.
 #include "power.h"
 #include <esp_sleep.h>
+#include "touch.h"
 
 namespace troll {
 
 namespace {
-constexpr uint32_t DEFAULT_WAKE_MS = 10u * 60u * 1000u;   // 0 from the brain = "ten minutes"
+constexpr uint32_t DEFAULT_WAKE_MS = DEEP_SLEEP_WAKE_MS;  // 0 from the brain = the default
 constexpr uint8_t  WAKE_SAMPLES    = 16;
 constexpr uint32_t WAKE_MIN_DELTA  = 500;
 
@@ -23,8 +24,9 @@ const char* causeName(esp_sleep_wakeup_cause_t c) {
   }
 }
 
-// Fresh head-pad baseline: median of a few reads. The sensor task is parked by now, so the
-// robot is not being touched (that is the whole point of going to sleep).
+// Fresh head-pad baseline: median of a few reads. main.cpp has parked the sensor task
+// (SensorHub::stopTask), so nobody else reads the pads, and the robot is not being touched
+// (that is the whole point of going to sleep).
 uint32_t headBaseline() {
   uint32_t v[WAKE_SAMPLES];
   for (uint8_t i = 0; i < WAKE_SAMPLES; i++) {
@@ -67,16 +69,18 @@ void Power::enterDeepSleep() {
 
   // Head pad wake. On the S3 the wake threshold is an increment above the hardware benchmark
   // (the benchmark is re-taken when sleep begins), so arm it with baseline * (pct - 100) / 100 —
-  // the same "raw > baseline * pct / 100" rule TouchPads uses while awake.
+  // the same "raw > baseline * pct / 100" rule TouchPads uses while awake, with the same
+  // percentage: the one from the settings, not the compile-time default.
+  const uint32_t pct   = TouchPads::wakeThresholdPct();
   const uint32_t base  = headBaseline();
-  uint32_t       delta = base * (uint32_t)(TOUCH_THRESHOLD_PCT > 100 ? TOUCH_THRESHOLD_PCT - 100 : 30) / 100;
+  uint32_t       delta = (uint32_t)((uint64_t)base * (pct > 100 ? pct - 100 : 30) / 100);
   if (delta < WAKE_MIN_DELTA) delta = WAKE_MIN_DELTA;
   touchSleepWakeUpEnable(PIN_TOUCH_HEAD, delta);
   esp_sleep_enable_touchpad_wakeup();
   esp_sleep_enable_timer_wakeup((uint64_t)ms * 1000ULL);
 
-  log_i("power: entering deep sleep — wake on head touch (baseline %u, +%u) or in %u s", (unsigned)base,
-        (unsigned)delta, (unsigned)(ms / 1000));
+  log_i("power: entering deep sleep — wake on head touch (baseline %u, +%u = %u%%) or in %u s", (unsigned)base,
+        (unsigned)delta, (unsigned)pct, (unsigned)(ms / 1000));
   Serial.flush();
   delay(20);
   esp_deep_sleep_start();

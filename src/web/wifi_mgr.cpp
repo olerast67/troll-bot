@@ -2,9 +2,19 @@
 // the fallback / first-setup network, mDNS <hostname>.local and NTP for the quiet hours.
 //
 // Runs on the comms task (loop) except reconnect(), which the panel calls from the async_tcp
-// task, and the const getters, which any task may call.
+// task, requestAp() and the const getters, which any task may call.
+//
+// The access point is protected with devicePassword(), never with a constant. It comes up by
+// itself only when there are no credentials or the station has not connected since boot (or
+// since new credentials were entered); a link that drops after it worked is only retried, so
+// a router reboot does not open a second way in. requestAp() is the owner's manual override.
+//
+// One radio serves both roles: while the access point is up the core's auto-reconnect is off
+// and the station is retried from loop() only when nobody is connected to the access point,
+// otherwise the back-to-back scans would keep knocking the owner's phone off it.
 #include "wifi_mgr.h"
 #include <WiFi.h>
+#include "settings_store.h"
 #include <ESPmDNS.h>
 #include <esp_mac.h>
 #include <time.h>
@@ -14,8 +24,7 @@ namespace troll {
 namespace {
 constexpr uint32_t STA_RETRY_MS       = 30000;   // re-issue WiFi.begin while the station is down
 constexpr uint32_t AP_AFTER_BOOT_MS   = 30000;   // never connected since boot → start the AP
-constexpr uint32_t AP_AFTER_DROP_MS   = 60000;   // link dropped after working → start the AP
-constexpr uint32_t AP_LINGER_MS       = 120000;  // STA back and nobody on the AP → stop the AP
+constexpr uint32_t AP_LINGER_MS       = 120000;  // STA up and nobody on the AP → stop the AP
 constexpr uint32_t TIME_CHECK_MS      = 1000;
 constexpr time_t   TIME_VALID_AFTER   = 1700000000;   // 2023-11-14: anything later is a real clock
 constexpr uint16_t OTA_PORT           = 3232;
@@ -43,6 +52,7 @@ void WifiManager::begin(Settings& cfg) {
 
   if (hasCredentials()) {
     WiFi.mode(WIFI_STA);
+    devicePassword();   // generated on the very first boot, with the radio on for the RNG
     startSta();
   } else {
     log_i("wifi: no credentials, access point only");
@@ -65,11 +75,13 @@ void WifiManager::startSta() {
 void WifiManager::startAp() {
   if (ap_) return;
   WiFi.mode(staStarted_ ? WIFI_AP_STA : WIFI_AP);
-  if (!WiFi.softAP(apSsid_.c_str(), AP_PASSWORD)) {
+  if (!WiFi.softAP(apSsid_.c_str(), devicePassword())) {
     log_e("wifi: softAP start failed");
     return;
   }
   ap_ = true;
+  apSince_ = millis();
+  WiFi.setAutoReconnect(false);   // loop() paces the station retries while the AP is up
   log_i("wifi: access point '%s' up, %s", apSsid_.c_str(), WiFi.softAPIP().toString().c_str());
   startMdns();
 }
@@ -79,6 +91,7 @@ void WifiManager::stopAp() {
   WiFi.softAPdisconnect(false);
   WiFi.mode(WIFI_STA);
   ap_ = false;
+  WiFi.setAutoReconnect(true);
   log_i("wifi: access point stopped, station is up");
 }
 
@@ -117,23 +130,38 @@ void WifiManager::loop(uint32_t now) {
   if (!up && wasUp_)  onStaDropped(now);
   wasUp_ = up;
 
-  if (!up && staStarted_) {
-    if (elapsed(now, lastRetry_) >= STA_RETRY_MS) {
-      lastRetry_ = now;
-      log_i("wifi: retrying '%s'", cfg_->wifiSsid);
-      WiFi.disconnect(false, false, 50);
-      WiFi.begin(cfg_->wifiSsid, cfg_->wifiPass);
-    }
-    const uint32_t downFor = elapsed(now, everUp_ ? downSince_ : staSince_);
-    const uint32_t limit   = everUp_ ? AP_AFTER_DROP_MS : AP_AFTER_BOOT_MS;
-    if (!ap_ && downFor >= limit) {
-      log_w("wifi: station down for %u s, starting the access point", (unsigned)(downFor / 1000));
+  if (apRequested_) {
+    apRequested_ = false;
+    if (!ap_) {
+      log_i("wifi: access point requested by the owner");
       startAp();
     }
   }
 
-  // The station came back: keep the AP a while for whoever is on it, then switch it off.
-  if (up && ap_ && staStarted_ && elapsed(now, upSince_) >= AP_LINGER_MS && WiFi.softAPgetStationNum() == 0) {
+  if (!up && staStarted_) {
+    if (elapsed(now, lastRetry_) >= STA_RETRY_MS) {
+      lastRetry_ = now;
+      if (ap_ && WiFi.softAPgetStationNum() > 0) {
+        // Somebody is on the access point (most likely typing the new credentials): a scan
+        // would take the radio off the AP channel and drop them.
+        log_d("wifi: access point in use, station retry skipped");
+      } else {
+        log_i("wifi: retrying '%s'", cfg_->wifiSsid);
+        WiFi.disconnect(false, false, 50);
+        WiFi.begin(cfg_->wifiSsid, cfg_->wifiPass);
+      }
+    }
+    // Automatic fallback only while the station has never worked since boot / since the
+    // credentials changed. A link that drops later is retried, the AP stays closed.
+    if (!ap_ && !everUp_ && elapsed(now, staSince_) >= AP_AFTER_BOOT_MS) {
+      log_w("wifi: no connection after %u s, starting the access point", (unsigned)(elapsed(now, staSince_) / 1000));
+      startAp();
+    }
+  }
+
+  // The station is up: keep the AP a while for whoever is on it, then switch it off.
+  if (up && ap_ && staStarted_ && elapsed(now, upSince_) >= AP_LINGER_MS && elapsed(now, apSince_) >= AP_LINGER_MS &&
+      WiFi.softAPgetStationNum() == 0) {
     stopAp();
   }
 
@@ -152,6 +180,10 @@ void WifiManager::loop(uint32_t now) {
 
 bool WifiManager::connected() const {
   return up_;
+}
+
+void WifiManager::requestAp() {
+  apRequested_ = true;   // picked up by loop() on the comms task
 }
 
 String WifiManager::ip() const {

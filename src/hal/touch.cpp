@@ -5,6 +5,7 @@
 namespace troll {
 
 const uint8_t TouchPads::pins[TOUCH_COUNT] = {PIN_TOUCH_HEAD, PIN_TOUCH_BACK, PIN_TOUCH_NOSE};
+uint16_t TouchPads::activePct_ = TOUCH_THRESHOLD_PCT;
 
 namespace {
 constexpr uint8_t  BASELINE_SAMPLES   = 32;
@@ -41,6 +42,7 @@ uint32_t sampleBaseline(uint8_t pin, uint8_t samples) {
 
 void TouchPads::begin(uint16_t thresholdPct) {
   pct_ = thresholdPct > 100 ? thresholdPct : TOUCH_THRESHOLD_PCT;
+  activePct_ = pct_;
   // The first read of a pin initialises its touch channel (benchmark + filter), so touch every
   // pad once before sampling baselines.
   for (uint8_t i = 0; i < TOUCH_COUNT; i++) touchRead(pins[i]);
@@ -62,6 +64,12 @@ void TouchPads::recalibrate() {
   lastUpdate_ = 0;
   log_i("touch: baseline head %u back %u nose %u, threshold %u%%", (unsigned)base_[0], (unsigned)base_[1],
         (unsigned)base_[2], pct_);
+}
+
+void TouchPads::setThresholdPct(uint16_t pct) {
+  if (pct <= 100) return;
+  pct_ = pct;
+  activePct_ = pct;
 }
 
 void TouchPads::update(uint32_t now) {

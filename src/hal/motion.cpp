@@ -49,6 +49,20 @@ constexpr float    kWanderDefaultS    = 20.f;
 constexpr float    kDefaultMoveCm     = 5.f;
 constexpr uint32_t kEdgeMemoryMs      = 30000;   // AlignEdgeRight trusts a GoToEdge this recent
 
+// Limits for the maneuver parameter (it can come straight from the web panel).
+constexpr float    kMaxTurnDeg        = 720.f;
+constexpr float    kMaxMoveCm         = 100.f;
+constexpr float    kMaxWanderS        = 120.f;
+constexpr float    kMaxWiggleMs       = 5000.f;
+
+// The wheels only turn on cliff data younger than this. The sensor task publishes every 10 ms;
+// it goes quiet during a panel calibration or on a stuck I2C bus.
+#ifdef CLIFF_SNAPSHOT_MAX_AGE_MS
+constexpr uint32_t kSnapshotMaxAgeMs  = CLIFF_SNAPSHOT_MAX_AGE_MS;
+#else
+constexpr uint32_t kSnapshotMaxAgeMs  = 60;
+#endif
+
 inline float easeInOutCubic(float t) {
   if (t <= 0.f) return 0.f;
   if (t >= 1.f) return 1.f;
@@ -109,6 +123,9 @@ void MotionController::begin(Motors& motors, Servos& servos, SensorHub& sensors)
   mCmdL_ = mCmdR_ = 0;
   lastL_ = lastR_ = 0;
   motorsOn_ = false;
+  snapStale_ = false;
+  brakeArmed_ = braking_ = false;
+  servoNoise_ = false;
   motors_->stop();
   log_i("motion: ready (servos %s)", servos_->ok() ? "ok" : "missing");
 }
@@ -144,6 +161,15 @@ void MotionController::loop() {
     applyDrive(l, r, snap_);
     tickServos(now);
 
+    // The microphone hears the servos. Report gestures and eased moves, not the idle head
+    // "breathing" (that would mute the mic for good).
+    bool servoNoise = gRun_ != Gesture::None;
+    for (uint8_t i = 0; i < SERVO_COUNT && !servoNoise; ++i) servoNoise = axes_[i].active;
+    if (servoNoise != servoNoise_) {
+      servoNoise_ = servoNoise;
+      sensors_->setSelfNoise(NoiseSource::Servos, servoNoise);
+    }
+
     vTaskDelayUntil(&last, period);
   }
 }
@@ -152,6 +178,7 @@ void MotionController::loop() {
 
 void MotionController::drive(float left, float right) {
   const uint32_t now = millis();
+  if (wheelsLocked()) left = right = 0;   // still cancels a maneuver, like stop()
   portENTER_CRITICAL(&mux_);
   reqL_ = clampf(left, -1.f, 1.f);
   reqR_ = clampf(right, -1.f, 1.f);
@@ -177,6 +204,19 @@ void MotionController::stop() {
 bool MotionController::startManeuver(Maneuver m, float param) {
   if (m == Maneuver::None || m >= Maneuver::_Count) return false;
   if (!motors_ || !sensors_) return false;
+  if (m != Maneuver::Stop && wheelsLocked()) return false;   // wheels off in the settings / update running
+  // The parameter may come unchecked from the panel: refuse NaN / infinity and bring the rest
+  // into a range the task can work with (bounded wrapDeg loops, defined float → integer casts).
+  if (!__builtin_isfinite(param)) return false;
+  switch (m) {
+    case Maneuver::Forward:
+    case Maneuver::Backward:      param = clampf(param, 0.f, kMaxMoveCm); break;
+    case Maneuver::Turn:          param = clampf(param, -kMaxTurnDeg, kMaxTurnDeg); break;
+    case Maneuver::TurnToHeading: param = fmodf(param, 360.f); break;
+    case Maneuver::Wander:        param = clampf(param, 0.f, kMaxWanderS); break;
+    case Maneuver::Wiggle:        param = clampf(param, 0.f, kMaxWiggleMs); break;
+    default:                      param = 0.f; break;   // the others take no parameter
+  }
   portENTER_CRITICAL(&mux_);
   m_ = m;
   mParam_ = param;
@@ -1113,7 +1153,10 @@ void MotionController::tickManeuver(const SensorSnapshot& s, uint32_t now) {
         }
         case 2: {
           const PrimResult pr = primTick(s, now, l, r);
-          if (pr != PrimResult::Running) {         // rear cliff while backing: just turn away
+          // Done, or Failed on a rear cliff while backing: turn away. With the rear sensor
+          // over the void applyDrive() first creeps forward until it sees desk again, so the
+          // caster does not swing over the edge during the spin.
+          if (pr != PrimResult::Running) {
             mStep_ = 3;
             const float deg = rndBetween(60.f, 150.f);
             primTurn((rnd() & 1u) ? deg : -deg, s.heading, now);
@@ -1143,7 +1186,29 @@ void MotionController::tickManeuver(const SensorSnapshot& s, uint32_t now) {
 void MotionController::applyDrive(float l, float r, const SensorSnapshot& s) {
   const bool immobile = s.lifted || s.flipped || s.freeFall;
 
-  if (immobile) {
+  // Age of the cliff data. millis() is read here and not taken from the loop's `now`: the sensor
+  // task may have published after `now` was sampled, and elapsed() would wrap on a newer s.t.
+  const bool stale = elapsed(millis(), s.t) > kSnapshotMaxAgeMs;
+  if (!stale) {
+    snapStale_ = false;
+  } else if (!snapStale_ && (l != 0.f || r != 0.f || mRun_ != Maneuver::None)) {
+    snapStale_ = true;   // log once per outage, and only when it really stopped something
+    log_w("motion: sensor data is stale, wheels stopped");
+  }
+
+  bool tripped = false;                // a safety stop: brake instead of coasting
+  if (wheelsLocked()) {
+    // Wheels switched off in the settings, or a firmware update is being written: nothing
+    // moves, Wiggle included.
+    l = r = 0;
+    if (mRun_ != Maneuver::None) finishManeuver(ManeuverState::Failed);
+  } else if (stale && mRun_ != Maneuver::Wiggle) {
+    tripped = true;
+    // Blind: nothing may move the robot across the desk. Wiggle has no net travel and keeps
+    // going. A direct drive() request is only held at zero, it resumes with fresh data.
+    l = r = 0;
+    if (mRun_ != Maneuver::None) finishManeuver(ManeuverState::Failed);
+  } else if (immobile) {
     if (mRun_ != Maneuver::Wiggle) {
       l = r = 0;
       if (mRun_ != Maneuver::None) finishManeuver(ManeuverState::Failed);
@@ -1156,23 +1221,55 @@ void MotionController::applyDrive(float l, float r, const SensorSnapshot& s) {
     }
   } else {
     // Cliff guard: no forward component over a front void, no reverse over a rear void.
-    // Pure spins (l = -r) have no forward component and stay allowed.
+    // Pure spins (l = -r) have no forward component and stay allowed while the rear sensor sees
+    // desk. The robot pivots on the wheel axle at the front, so with the rear over the void a
+    // spin can swing the trailing caster off the desk.
     const bool front = s.cliff[0] || s.cliff[1];
     const float fwd = (l + r) * 0.5f;
+    const bool spin = fabsf(fwd) <= 0.01f && (l != 0.f || r != 0.f);
     const bool blocked = (front && fwd > 0.01f) || (s.cliff[2] && fwd < -0.01f);
     if (blocked) {
       l = r = 0;
+      tripped = true;
       lastCliffAt_ = s.t;
       if (mRun_ != Maneuver::None && !isCliffSignalManeuver(mRun_)) {
         finishManeuver(ManeuverState::Failed);
       }
+    } else if (spin && s.cliff[2] && mRun_ != Maneuver::Wiggle) {
+      lastCliffAt_ = s.t;
+      if (mRun_ != Maneuver::None && !front && s.tofMm >= kTofBlockedMm) {
+        // Pull the caster back onto the desk first; the turn goes on once the rear is clear.
+        l = r = kCreepDuty;
+        if (prim_ == Prim::Turn) primStartAt_ = millis();   // the turn clock starts after the creep
+      } else {
+        // Void or an obstacle in front as well, or a manual spin: no safe move from here.
+        l = r = 0;
+        tripped = true;
+        if (mRun_ != Maneuver::None) finishManeuver(ManeuverState::Failed);
+      }
     }
   }
 
+  // A safety stop out of a movement brakes (both inputs high) for CLIFF_BRAKE_MS instead of
+  // letting the wheels coast towards the edge, then releases the motors.
+  const uint32_t t = millis();
+  if (tripped && (lastL_ != 0.f || lastR_ != 0.f)) brakeArmed_ = true;
+  if (l != 0.f || r != 0.f) brakeArmed_ = braking_ = false;
   if (l != lastL_ || r != lastR_) {
-    motors_->drive(l, r);
+    if (brakeArmed_) {
+      motors_->brake();
+      braking_ = true;
+      brakeArmed_ = false;
+      brakeUntil_ = t + CLIFF_BRAKE_MS;
+    } else {
+      motors_->drive(l, r);
+    }
     lastL_ = l;
     lastR_ = r;
+  }
+  if (braking_ && (int32_t)(t - brakeUntil_) >= 0) {
+    motors_->stop();
+    braking_ = false;
   }
   const bool on = (l != 0.f) || (r != 0.f);
   if (on != motorsOn_) {

@@ -22,9 +22,19 @@ class NvsStore : public IStore {
   bool open_ = false;
 };
 
-// Namespace "cfg": the whole Settings struct as one blob, with a version byte.
+// Namespace "cfg": the whole Settings struct as one blob, with a version byte. The layout is
+// append-only: a blob from a firmware with fewer (or more) trailing fields still loads.
+// Settings::filmMode is a session flag: it is stored as false and loaded as false.
 bool loadSettings(Settings& s);        // false → defaults were kept
 bool saveSettings(const Settings& s);
 void resetSettings();
+
+// The per-device secret: 10 characters, generated from the hardware RNG on the first call ever
+// and kept in NVS (namespace "cfg"). It is the password of the TROLL-xxxx access point, of the
+// web panel (user PANEL_USER) and of ArduinoOTA. Never returned by the HTTP API; the owner reads
+// it from the robot's screen or from the serial log. The first call must come from setup()
+// after the Wi-Fi radio is on (WifiManager::begin does that); later calls only read.
+constexpr const char* PANEL_USER = "troll";
+const char* devicePassword();
 
 }  // namespace troll

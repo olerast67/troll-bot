@@ -16,6 +16,9 @@
 #include "pranks/registry.h"
 #include "hal/event_bus.h"
 #include "hal/sensors.h"
+#include "hal/battery.h"
+#include "hal/radar.h"
+#include "hal/touch.h"
 #include "hal/motors.h"
 #include "hal/servos.h"
 #include "hal/motion.h"
@@ -30,6 +33,7 @@
 #include "web/telegram.h"
 #include "web/ble_hid.h"
 #include "web/comms.h"
+#include "web/ota.h"
 
 using namespace troll;
 
@@ -54,22 +58,64 @@ static Rng    rng;
 static IRobot robot{face, motion, audio, comms, store, power};
 static Brain  brain(robot, settings, rng);
 
+static constexpr uint16_t kPasswordShowMs     = 15000;   // device password on the screen
+static constexpr float    kProbeCriticalHystV = 0.10f;   // same release step as hal/battery.cpp
+
 static uint32_t rngSource() { return esp_random(); }
+
+// The brain asked for deep sleep. The goodbye (sound, Telegram line) may still be on its way
+// out: wait for it, but not for ever, then park the body and sleep. Returns only while waiting.
+static void deepSleepWhenParked(uint32_t now) {
+  static uint32_t since = 0;
+  if (since == 0) since = now ? now : 1;
+  const bool waiting = audio.busy() || !comms.idle();
+  if (waiting && now - since < (uint32_t)DEEP_SLEEP_PARK_MAX_MS) return;
+
+  brain.save();
+  audio.stop();
+  face.setScreen(false);
+  motion.stop();
+  motion.relax();
+  vTaskDelay(pdMS_TO_TICKS(600));   // let the servos settle and the last log line out
+  sensors.stopTask();               // nobody else may read the touch pads while the wake is armed
+  power.enterDeepSleep();
+}
 
 static void brainTask(void*) {
   const TickType_t period = pdMS_TO_TICKS(1000 / TASK_BRAIN_HZ);
   TickType_t last = xTaskGetTickCount();
   uint32_t lastTelemetry = 0, lastSecond = 0;
+  bool prevAp = false;
   static Telemetry tm;   // big struct, keep it off the stack
   for (;;) {
     const uint32_t now = millis();
 
+    // The microphone hears the buzzer and the speaker: tell the sensor hub (it adds the tail).
+    sensors.setSelfNoise(NoiseSource::Audio, audio.busy());
+
+    bool showPassword = false;
     Event e;
-    while (events.receive(e, 0)) brain.onEvent(e, now);
+    while (events.receive(e, 0)) {
+      brain.onEvent(e, now);
+      if (e.type == Ev::FakeButtonLong) {   // owner action: bring the access point up
+        wifi.requestAp();
+        showPassword = true;
+      }
+    }
     Command c;
     while (commands.receive(c)) brain.command(c, now);
 
     brain.tick(sensors.snapshot(), now);
+
+    // The access point came up (first setup, no network at boot, long press): the owner needs
+    // the password, and the screen is the only place that shows it without a cable.
+    const bool ap = wifi.apMode();
+    if (ap && !prevAp) showPassword = true;
+    prevAp = ap;
+    if (showPassword && !power.pending()) {
+      face.setScreen(true);
+      face.showText(devicePassword(), kPasswordShowMs);
+    }
 
     if (now - lastSecond >= 1000) {
       lastSecond = now;
@@ -81,16 +127,46 @@ static void brainTask(void*) {
       brain.telemetry(tm, now);
       telemetryShare.publish(tm);
     }
-    if (power.pending()) {
-      brain.save();
-      audio.stop();
-      face.setScreen(false);
-      motion.relax();
-      vTaskDelay(pdMS_TO_TICKS(600));   // let the servos settle and the last log line out
-      power.enterDeepSleep();
-    }
+    if (power.pending()) deepSleepWhenParked(now);
     vTaskDelayUntil(&last, period);
   }
+}
+
+// The deep-sleep timer woke the chip, nobody touched the robot. Look around without a sound,
+// without moving a servo and without Wi-Fi, and go back to sleep unless there is a reason to
+// get up. Returns only when the firmware should boot for real.
+static void timerWakeProbe() {
+  TouchPads::setWakeThresholdPct(settings.touchThresholdPct);
+
+  static Battery batt;
+  batt.begin();
+  if (batt.present() && !batt.charging() && batt.volts() < VBAT_CRITICAL + kProbeCriticalHystV) {
+    log_i("probe: battery still empty (%.2f V), back to sleep", batt.volts());
+    power.requestDeepSleep(DEEP_SLEEP_WAKE_CRITICAL_MS);
+    power.enterDeepSleep();
+  }
+
+  static Radar radar;
+  radar.begin();
+  uint8_t  hits = 0;
+  uint32_t seenFrame = 0;
+  const uint32_t t0 = millis();
+  while (millis() - t0 < (uint32_t)DEEP_SLEEP_PROBE_RADAR_MS && hits < DEEP_SLEEP_PROBE_HITS) {
+    radar.update(millis());
+    if (radar.lastFrameAt() != seenFrame) {   // one verdict per frame
+      seenFrame = radar.lastFrameAt();
+      hits = radar.present() ? (uint8_t)(hits + 1) : 0;
+    }
+    delay(10);
+  }
+  if (hits >= DEEP_SLEEP_PROBE_HITS) {
+    log_i("probe: somebody is here, waking up");
+    return;
+  }
+  // Nobody there, or no radar to tell: a touch on the head is what wakes the robot then.
+  log_i("probe: %s, back to sleep", radar.ok() ? "nobody here" : "no radar");
+  power.requestDeepSleep(DEEP_SLEEP_WAKE_MS);
+  power.enterDeepSleep();
 }
 
 void setup() {
@@ -108,6 +184,8 @@ void setup() {
   commands.begin();
   telemetryShare.begin();
   power.begin();
+  const bool byTimer = power.wokeByTimer();
+  if (byTimer) timerWakeProbe();   // does not return when the robot goes back to sleep
 
   // Face first so the robot looks alive while the rest boots.
   face.begin();
@@ -119,12 +197,16 @@ void setup() {
   audio.begin(buzzer, speaker, settings.soundEnabled, settings.volume);
   audio.startTask();
 
-  // Blocking calibration: the robot must stand still on the desk facing the owner.
+  // Blocking, 1..8 s: waits until the robot has been put down (the power switch is underneath),
+  // then calibrates gyro, touch and the edge sensors. Not put down in time: the calibration
+  // happens at the first rest and the wheels stay blocked until then.
   if (!sensors.begin(settings)) log_e("IMU missing — falls, shakes and heading are disabled");
 
   motors.begin();
   servos.begin();
   motion.begin(motors, servos, sensors);
+  motion.setWheelsEnabled(settings.wheelsEnabled);
+  motion.setInhibit(otaInProgress);   // no driving while flash is being written
 
   wifi.begin(settings);
   telegram.begin(settings);
@@ -134,7 +216,7 @@ void setup() {
   panel.begin(settings, sensors, wifi, bleHid, telegram, audio, motion, store);
 
   registerAllPranks(brain);
-  brain.begin(millis());
+  brain.begin(millis(), byTimer);   // a timer wake is not "somebody switched me on"
 
   sensors.startTask();
   motion.startTask();
@@ -143,7 +225,7 @@ void setup() {
                           CORE_REALTIME);
 
   face.setExpression(Expression::Neutral, 800);
-  audio.play(Sound::ChirpUp);
+  if (!byTimer) audio.play(Sound::ChirpUp);   // the clock is not set yet: no noise on a timer wake
   log_i("boot done, free heap %u, psram %u", ESP.getFreeHeap(), ESP.getFreePsram());
 }
 

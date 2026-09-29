@@ -10,6 +10,10 @@ class Mic {
  public:
   void begin();
   void update(uint32_t now);                        // 100 Hz
+  // Call INSTEAD of update() while the robot itself makes noise (buzzer, speaker, motors,
+  // servos): nothing is sampled, envelope / peak read 0, clap / loud / talking are dropped and
+  // their timers restart afterwards. "silent" keeps its value: our own noise is not the room.
+  void mute(uint32_t now);
   uint16_t envelope() const { return env_; }        // smoothed peak-to-peak
   uint16_t peak() const { return peak_; }           // last burst peak-to-peak
   bool takeClap();                                  // true once per detected clap
