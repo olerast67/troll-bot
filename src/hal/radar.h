@@ -18,6 +18,7 @@ class Radar {
   uint16_t distCm() const { return distCm_; }    // nearest of moving/stationary target
   uint8_t  energy() const { return energy_; }
   uint32_t lastFrameAt() const { return lastFrame_; }
+  uint32_t frames() const { return frames_; }    // good frames since begin() (diagnostics)
 
  private:
   void parseFrame(const uint8_t* p, uint8_t len);

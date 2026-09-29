@@ -103,6 +103,8 @@ is defined for the host build (core + pranks only).
 | face | 1 | 1 | 30 fps | rendering |
 | audio | 0 | 1 | event-driven | buzzer sequencer, wav streaming |
 | comms | 0 | 1 | ~20 Hz | Wi-Fi manager, OTA, NTP, connectivity events |
+| console | 0 | 1 | 50 Hz | serial console; the only writer of the tagged log lines to the USB port |
+| selftest | 0 | 1 | on demand | one self-test run, then the task deletes itself |
 | async_tcp | 0 | — | — | web panel callbacks (library task) |
 
 Rules:
@@ -113,7 +115,12 @@ Rules:
   section across I/O.
 * `SensorHub::snapshot()` returns a copy; the sensor task writes `shared_` under `mux_`.
 * Web callbacks run on the async_tcp task: they read `telemetryShare`, read `sensors.snapshot()`,
-  and post to `commands`. They never touch `Brain` directly.
+  and post to `commands`. They never touch `Brain` directly. The serial console follows the
+  same rule from its own task.
+* Tagged log lines (section 9) are produced with `diag.printf()` / `IRobot::log`: the line goes
+  into a ring buffer and the call returns at once. Only the console task writes to the port.
+* The self-test may block, but only in its own task and only with the brain paused
+  (`CmdId::Pause`, 6.12). It never turns the wheels unless asked to, see section 9.
 * Every task loop must yield (`vTaskDelayUntil` / queue wait) — the task watchdog is on.
 * No dynamic allocation in the 50/100 Hz loops. Big buffers (sprite, wav chunk) go to PSRAM via
   `heap_caps_malloc(..., MALLOC_CAP_SPIRAM)` or `ps_malloc`.
@@ -145,15 +152,23 @@ src/
     display_config.h face.cpp
     buzzer.cpp speaker.cpp audio.cpp
     power.cpp
+    diag.cpp               ring buffer for the tagged log lines, sink for the brain's log
+    console.cpp            serial console task, writes the ring to the USB port
+    selftest.cpp           module-by-module self-test, results for the log and the panel
   web/
     settings_store.cpp wifi_mgr.cpp ota.cpp comms.cpp
     panel.cpp panel_html.h (embedded page)
-test/test_brain/test_brain.cpp      host unit tests (Unity) with a mock IRobot
+test/common/mock_robot.h            recording doubles for every IRobot interface
+test/common/sim_robot.h             simulated body in simulated time (maneuvers, gestures,
+                                    sounds, scripted sensors, one trace of every body call)
+test/test_brain/test_brain.cpp      host unit tests (Unity) for the brain, mock IRobot
+test/test_pranks/test_pranks.cpp    host unit tests for the 13 real pranks, simulated body
 tools/gen_sounds.py                 synthesises data/sounds/*.wav (no numpy)
+tools/troll_console.py              sends one console command over USB and prints the answer
 data/sounds/                        wav files (generated, git-ignored)
 hardware/                           schematics and enclosure models (nothing published yet)
 docs/ (RU) docs/en/ (EN)            parts list, wiring, flashing, first boot, pranks, web panel,
-                                    troubleshooting
+                                    troubleshooting, testing
 README.md (RU) README.en.md
 ```
 
@@ -263,8 +278,8 @@ owner is gone.
 | `edge_peek` | На краю | wheels | `EdgePeek`: nose over the edge, stare at the owner (LookAtOwner, Suspicious) for 10–20 s, `Backward 4`, Smug. |
 | `stare` | Пялится | — | `LookAtOwner`, Neutral, no blinking for 40–90 s; then `LookAway` + `Sigh`. |
 | `dodge` | Уворачивается | wheels, ToF | Armed for 3–5 min: when ToF < `TOF_HAND_MM` and falling → `Dodge` maneuver, Mocking face, `Raspberry`. Up to 5 dodges. |
-| `echo` | Эхо | — | Armed for 5 min: each Clap → after 400 ms the same number of `Beep`s; each Loud → `BlaBla`. |
-| `mimic` | Передразнивает | — | Armed for 5 min: while Talking → `Yap` gesture + `BlaBla`, Mocking face; stops when silent. One episode lasts at most 8 s, at most 8 episodes; `BlaBla` is repeated only after a 0.9 s listening pause so the robot does not react to its own voice. |
+| `echo` | Эхо | — | Armed for 5 min: each Clap → after 400 ms the same number of `Beep`s; each Loud → `BlaBla`. A clap is a peak above `MIC_CLAP_THRESHOLD` that comes out of a quiet room and is over within 150 ms (a shout crosses the threshold too, but stays loud). Nothing moves and nothing sounds while the claps are counted: the robot's own noise mutes the microphone and would swallow the next clap. |
+| `mimic` | Передразнивает | — | Armed for 5 min: while Talking → `Yap` gesture + `BlaBla`, Mocking face; stops when silent. One episode lasts at most 8 s, at most 8 episodes. While the robot's own voice or jaw runs and 1.2 s after (microphone mute tail + the hold time of the talk detector) a low `talking` flag says nothing about the owner: the face stays, no "they stopped" verdict, no repeat. |
 | `fake_notif` | Уведомление | — | When the owner is present, still and the room is quiet: one `Notification`, Innocent face. Repeat 2–4 times over 10 min. |
 | `sneak` | Переехал | wheels | needsOwner false, only when the owner is **absent** ≥ 2 min: `Wander` 15–40 s with cliff safety, then `TurnToHeading(owner)` and freeze Innocent. cooldown 2 h. |
 | `no_off` | Не выключается | — | Only via FakeButton. Presses within 300 ms of the start are ignored (the press that started it is not counted twice). Sequence: Innocent "ты серьёзно?" (showText), `HeadShake`; second press: screen off, 2 s, screen on Smug + `Hehe`; third press: "fake off" — screen off, relaxed, 40 s later one `Beep` and Evil grin, then Neutral as if nothing happened. |
@@ -335,6 +350,28 @@ Sensor placement the guard relies on: FL and FR at least `CLIFF_SENSOR_LEAD_MM` 
 the wheel contact patch and `CLIFF_SENSOR_OUTBOARD_MM` (5 mm) outboard of the outer wheel face,
 REAR at least 25 mm behind the caster contact point.
 
+The self-test has one hook past rule 3: `MotionController::testWheels()` turns the wheels for at
+most one second while the robot is lifted. Rules 1, 2 and 4 apply to it as to everything else.
+
+### 6.12 Pause (`CmdId::Pause`)
+
+`arg = 1` pauses the brain, `arg = 0` resumes it. Pausing aborts the running prank (its
+`abort()` restores the body), cancels scheming and the reflex in progress, stops the wheels and
+the sound, switches the screen on with a Neutral face, and sets the state to Idle with the idle
+face off. While paused:
+
+* `tick()` only stores the snapshot: no safety choreography, no reflexes, no pranks, no idle
+  layer, no power layer (so no deep sleep request either);
+* `onEvent()` logs the event (`[EV]`) and drops it; the mood is frozen;
+* `ForcePrank` is refused (`reason=paused`), `Sleep` is ignored;
+* `Say`, `Express`, `Gesture`, `Maneuver`, `FilmMode`, `ResetMood`, `ResetLearning` work: the
+  pause exists so that the body can be driven by hand.
+
+Resuming restarts the timers that would otherwise fire on stale time stamps, restores the
+idle face and rolls a new wait for the next prank. `Telemetry::paused` carries the flag;
+`main.cpp` publishes the telemetry at once when it flips. The wheel safety of the motion task
+does not depend on the brain and stays on.
+
 ## 7. Web panel
 
 Access: every route asks for HTTP digest authentication, user `troll`, password = the device
@@ -352,13 +389,87 @@ JSON API, refresh every second). Sections: состояние (state, mood bars,
 every Expression, Gesture, Sound, Maneuver with param; drive pad), датчики (live snapshot),
 настройки (toxicity, quiet hours, sound, wheels, Wi-Fi, hostname, timezone, calibrate
 cliff/touch, reset heading, reset learning, reboot), обновление (firmware / filesystem upload).
+The датчики tab also holds the самопроверка block: buttons for "everything", "motors", "one
+module" and the table of results with Russian hints.
+
+`GET /api/selftest?module=all|<name>[,<name>...][&force=1]` starts a run in the self-test task
+and answers at once; `GET /api/selftest/result` returns the results so far and is polled while
+`running` is true. Neither handler blocks the async_tcp task. `module=motors` moves the wheels,
+so it also needs the `X-Troll` header although it is a GET.
 
 ## 8. Coding rules
 
 * English identifiers and comments; Russian only in user-facing strings (panel, showText).
 * `namespace troll` everywhere. One class per file, file name = header name.
 * Use constants from `config.h`; add new ones there rather than inline.
-* Logging with `log_i/log_w/log_e` (ESP) — never `Serial.print` in modules.
+* Logging with `log_i/log_w/log_e` (ESP) — never `Serial.print` in modules. Machine-readable
+  lines go through `diag` (section 9); `hal/console.cpp` is the only file that touches `Serial`.
 * Fail soft: a missing sensor logs once and reports "not ok"; the robot keeps running with the
   features that remain (no ToF → no `cat_mug`, no radar → owner presence by touch/sound).
-* Pranks and core: no Arduino headers, no `millis()`, no `esp_random()`, no `delay()`.
+* Pranks and core: no Arduino headers, no `millis()`, no `esp_random()`, no `delay()`. The brain
+  logs through `IRobot::log` (a function pointer, null = silent), never through a header of the
+  platform.
+
+## 9. Diagnostics
+
+Everything a person or a program needs to bring the robot up over the USB cable. User-facing
+description: `docs/testing.md` / `docs/en/testing.md`.
+
+### 9.1 Tagged log lines
+
+One line each, `key=value` pairs, a fixed tag at the start. Free-form driver messages keep
+using `log_i/log_w/log_e`.
+
+| Tag | Source | Content |
+|---|---|---|
+| `[BOOT]` | `main.cpp`, end of `setup()` | fw version, reset reason, wake cause; modules found; heap, PSRAM, flash; settings without secrets; network. The radar verdict follows 3.5 s later from the console task. |
+| `[EV]` | brain | `[EV] t=<ms> <EventName> arg=<n>` for every event the brain receives, `Tick1s` excepted; also while paused. Off after boot, `events on` switches it (the filter sits in `Diag::brainSink`). |
+| `[BRAIN]` | brain | `state A -> B`; `prank start <name> forced=<0|1>`; `prank end <name> aborted=<0|1> reacted=<0|1> learned=<x>` (values at that moment); `learn <name> reacted=<0|1> learned=<x> runs=<n>` when the reaction window closes; `next prank in <s> s`; `prank refused <name> reason=unknown|paused|wheels_off|not_on_desk`; `paused`; `resumed`. |
+| `[MOOD]` | brain, console | `bored=.. grudge=.. bold=.. fatigue=..` once a minute and on `mood`. |
+| `[MAN]` | motion task | `<name> start param=<p>`; `<name> done`; `<name> failed reason=timeout|no_object|cliff|rear_void|blocked|turn_timeout|align|not_on_desk|stale_sensors|wheels_off|unknown_maneuver`; `<name> cancelled`. |
+| `[SENS]` | console | one line with every field of `SensorSnapshot`, on `sensors` and per `sensors watch` period. |
+| `[SELFTEST]` | self-test | see 9.3. |
+| `[CAL]` | console | result of `cal cliff` / `cal touch`. |
+| `[NET]` | console | `wifi up ip=.. rssi=.. host=..`, `wifi down`, `ap up name=.. ip=..`, `ap down`. |
+| `[STATUS]` `[PRANK]` `[HELP]` | console | answers to `status`, `pranks`, `help`. |
+| `[CON]` | console | `[CON] ok <command>` or `[CON] err <command> reason=<why>`: the last line of every answer. |
+
+### 9.2 Serial console
+
+115200 on the native USB port, one command per line, any line ending, not case sensitive:
+
+```
+help | status | mood | pranks
+sensors | sensors watch <ms> | sensors stop
+events on|off | brain on|off | film on|off
+prank <name> | stop
+say <sound> | face <expression> | gesture <name or number> | man <name or number> [param]
+drive <l> <r> <ms> | servo <ch> <deg>
+selftest | selftest <module> [<module> ...] | selftest motors [force]
+cal cliff | cal touch | heading reset | reboot
+```
+
+`prank`, `stop`, `say`, `face`, `gesture`, `man`, `brain`, `film` are posted to the CommandBus
+(`brain off` = `CmdId::Pause` 1). `drive`, `servo`, `cal`, `heading reset` use the same
+thread-safe entry points as the web panel. `drive` is limited to 2 s and stays under the cliff
+guard.
+
+### 9.3 Self-test
+
+```
+[SELFTEST] START run=<n> modules=<mask> force=<0|1>
+[SELFTEST] <module> PASS|FAIL|SKIP|CHECK <key=value ...> ; <hint>
+[SELFTEST] <module> WAIT <key=value ...> ; <what the person should do now>
+[SELFTEST] SUMMARY pass=.. fail=.. skip=.. check=.. [aborted=<why>]
+```
+
+PASS / FAIL: the firmware judged by itself. CHECK: a person has to look, listen or touch.
+SKIP: the module is absent or the test does not apply. Modules, in this order: `board`, `fs`,
+`power`, `i2c`, `imu`, `tof`, `cliff`, `touch`, `mic`, `radar`, `display`, `buzzer`, `speaker`,
+`servos`, `motors`, `wifi`. `selftest` without arguments runs all of them except `motors`.
+
+The run pauses the brain first (it waits up to `SELFTEST_PAUSE_WAIT_MS` for
+`Telemetry::paused`) and resumes it at the end unless it was paused before. No run starts while
+a firmware update is being written. `motors` runs only on an explicit request, and only while
+the snapshot says `lifted` or the request carries `force`; on the desk the cliff guard stays in
+charge. The results are kept in `SelfTest` for the web panel (section 7).

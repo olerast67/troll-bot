@@ -20,7 +20,7 @@ header{padding:14px 16px 8px}h1{margin:0 0 6px;font-size:22px}h2{font-size:18px;
 h3{font-size:15px;margin:14px 0 6px;color:var(--dim);font-weight:600}
 #chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{font-size:13px;padding:3px 9px;border-radius:12px;background:var(--card);border:1px solid var(--line);color:var(--dim)}
-.chip.ok{color:var(--ok);border-color:var(--ok)}.chip.bad{color:var(--bad);border-color:var(--bad)}
+.chip.ok{color:var(--ok);border-color:var(--ok)}.chip.bad{color:var(--bad);border-color:var(--bad)}.chip.acc{color:var(--acc);border-color:var(--acc)}
 nav{position:sticky;top:0;display:flex;overflow-x:auto;background:var(--bg);border-bottom:1px solid var(--line);z-index:2}
 nav button{flex:1 0 auto;background:none;border:0;border-bottom:2px solid transparent;color:var(--dim);padding:10px 12px;font-size:15px}
 nav button.on{color:var(--acc);border-bottom-color:var(--acc)}
@@ -40,6 +40,8 @@ input[type=range]{width:100%}.chk{display:flex;align-items:center;gap:10px;paddi
 .prank{padding:10px 0;border-bottom:1px solid var(--line)}.prank:last-child{border-bottom:0}.prank.off{opacity:.45}
 .prank .t{display:flex;justify-content:space-between;align-items:center;gap:10px}.prank small{color:var(--dim);display:block;margin-top:3px}
 .pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;max-width:260px}.pad button{font-size:22px;padding:14px 0}
+.st{padding:10px 0;border-bottom:1px solid var(--line)}.st:last-child{border-bottom:0}
+.st .t{display:flex;justify-content:space-between;align-items:center;gap:10px}.st small{color:var(--dim);display:block;margin-top:4px;word-break:break-word}.st p{margin:6px 0 0}
 .prog{height:10px;background:#0d0f12;border-radius:5px;overflow:hidden;margin:8px 0}.prog i{display:block;height:100%;background:var(--blue);width:0}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#2b3139;padding:10px 16px;border-radius:10px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw}
 #toast.on{opacity:1}.dim{color:var(--dim)}p{margin:6px 0}
@@ -90,6 +92,12 @@ input[type=range]{width:100%}.chk{display:flex;align-items:center;gap:10px;paddi
 <div class="card" id="sensRows"></div>
 <div class="btns"><button class="b" onclick="api('/api/calibrate/cliff',{})">Откалибровать край</button><button class="b" onclick="api('/api/calibrate/touch',{})">Откалибровать касание</button><button class="b" onclick="api('/api/heading/reset',{})">Хозяин прямо передо мной</button></div>
 <p class="dim">Калибровка края: робот стоит на столе всеми тремя датчиками. Калибровка касания: ничего не трогать.</p>
+<h2>Самопроверка</h2>
+<p class="dim">Робот по очереди проверяет свои модули. На это время проказы и реакции выключены. Часть пунктов оцениваешь ты: смотришь на экран, слушаешь звук, касаешься площадок, хлопаешь в ладоши.</p>
+<div class="btns"><button class="b acc" onclick="stRun('all')">Проверить всё</button><button class="b" onclick="if(confirm('Подними робота. Колёса должны быть в воздухе.'))stRun('motors')">Проверить моторы</button></div>
+<div class="two" style="margin-top:8px"><select id="stMod"></select><button class="b" onclick="stRun($('#stMod').value)">Проверить модуль</button></div>
+<p id="stNow"></p>
+<div class="card" id="stRows"><p class="dim">Проверка ещё не запускалась.</p></div>
 </section>
 
 <section id="t-settings">
@@ -145,7 +153,9 @@ const MAN=['Ничего','Стоп','Вперёд, см','Назад, см','П
 const MANP=[2,3,4,5,12];
 const EVS=['Нет','Касание головы','Отпустили голову','Касание спины','Отпустили спину','Касание носа','Отпустили нос','Долго гладят голову','Тряска','Свободное падение','Приземлился','Перевернули','Поставили ровно','Подняли','Опустили','Толкнули','Край спереди','Край сзади','Край чист','Хлопок','Крик','Разговор','Тишина','Хозяин пришёл','Хозяин ушёл','Хозяин близко','Хозяин далеко','Хозяин наклонился','Хозяин отклонился','Предмет впереди','Предмет исчез','Кнопка выключения','Долгая кнопка','Батарея низкая','Батарея критическая','Зарядка подключена','Зарядка отключена','Wi-Fi есть','Wi-Fi пропал','Время получено','Тик'];
 const STATES={boot:'Загружается',sleep:'Спит',idle:'Ничего не делает',scheming:'Что-то замышляет',prank:'Проказничает',reflex:'Реагирует',held:'В руках',falling:'Падает',dead:'Лежит без чувств',offended:'Обиделся',lowbattery:'Садится батарея'};
-let tab='state',pranksBuilt='',toastT=0,sounds=null,settingsOk=false;
+const STM={board:'Плата',fs:'Память и звуки',power:'Питание',i2c:'Шина I2C',imu:'Гироскоп',tof:'Дальномер',cliff:'Датчики края',touch:'Касание',mic:'Микрофон',radar:'Радар',display:'Экран',buzzer:'Пищалка',speaker:'Динамик',servos:'Сервоприводы',motors:'Моторы',wifi:'Wi-Fi'};
+const STV={PASS:['исправно','ok'],FAIL:['неисправно','bad'],SKIP:['пропущено',''],CHECK:['оцени сам','acc']};
+let tab='state',pranksBuilt='',toastT=0,sounds=null,settingsOk=false,stT=0;
 
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('on'),2200)}
 async function api(u,b){const c=new AbortController(),tm=setTimeout(()=>c.abort(),b?8000:3000);try{const r=await fetch(u,b?{method:'POST',headers:{'Content-Type':'application/json','X-Troll':'1'},body:JSON.stringify(b),signal:c.signal}:{signal:c.signal});const j=await r.json();if(b)toast(j.msg||(j.ok?'Готово':'Ошибка'));return j}catch(e){if(b)toast('Нет связи с роботом');return null}finally{clearTimeout(tm)}}
@@ -157,7 +167,17 @@ function ago(ms){if(ms<60000)return'только что';const m=Math.floor(ms/6
 function rows(el,list){el.innerHTML=list.map(r=>'<div class="row"><span>'+r[0]+'</span><span>'+r[1]+'</span></div>').join('')}
 function chip(t,c){return'<span class="chip '+(c||'')+'">'+t+'</span>'}
 
-document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on',x===b));document.querySelectorAll('main section').forEach(s=>s.classList.toggle('on',s.id==='t-'+tab));if(tab==='sensors')pollSensors();if(tab==='settings')loadSettings()});
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on',x===b));document.querySelectorAll('main section').forEach(s=>s.classList.toggle('on',s.id==='t-'+tab));if(tab==='sensors'){pollSensors();stPoll()}if(tab==='settings')loadSettings()});
+
+function esc(t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function stRender(r){
+$('#stNow').textContent=r.running?'Идёт проверка'+(r.current?': '+(STM[r.current]||r.current):'')+'. '+(r.promptRu||''):(r.aborted?'Проверка не состоялась: мозг робота не встал на паузу или идёт обновление.':'');
+if(!r.runId)return;
+const s=r.summary,head=r.running?'':'<div class="st"><b>Итог</b><small>исправно '+s.pass+', неисправно '+s.fail+', пропущено '+s.skip+', оцени сам '+s.check+'</small></div>';
+$('#stRows').innerHTML=head+r.results.map(x=>{const v=STV[x.verdict]||[x.verdict,''];return'<div class="st"><div class="t"><b>'+(STM[x.module]||x.module)+'</b>'+chip(v[0],v[1])+'</div><small>'+esc(x.detail)+'</small>'+(x.hintRu?'<p>'+esc(x.hintRu)+'</p>':'')+'</div>'}).join('')||'<p class="dim">Жду первый результат.</p>';
+}
+async function stPoll(){clearTimeout(stT);const r=await api('/api/selftest/result');if(!r||r.ok===false)return;stRender(r);if(r.running)stT=setTimeout(stPoll,500)}
+async function stRun(m){try{const r=await fetch('/api/selftest?module='+encodeURIComponent(m),{headers:{'X-Troll':'1'}});const j=await r.json();toast(j.msg||(j.ok?'Готово':'Ошибка'))}catch(e){toast('Нет связи с роботом')}stPoll()}
 
 function buildButtons(){
 $('#bExpr').innerHTML=EXPR.map((n,i)=>'<button class="b" onclick="cmd(\'express\','+i+')">'+n+'</button>').join('');
@@ -167,6 +187,7 @@ $('#bMan').innerHTML=MAN.map((n,i)=>i?'<button class="b" onclick="man('+i+')">'+
 const P=[['↖',.4,1],['↑',1,1],['↗',1,.4],['←',-1,1],['■',0,0],['→',1,-1],['↙',-.4,-1],['↓',-1,-1],['↘',-1,-.4]];
 $('#pad').innerHTML=P.map(p=>'<button class="b" onclick="drive('+p[1]+','+p[2]+')">'+p[0]+'</button>').join('');
 $('#evsel').innerHTML=EVS.map((n,i)=>i&&i<EVS.length-1?'<option value="'+i+'">'+n+'</option>':'').join('');
+$('#stMod').innerHTML=Object.keys(STM).filter(k=>k!=='motors').map(k=>'<option value="'+k+'">'+STM[k]+'</option>').join('');
 }
 function man(i){const p=+$('#mparam').value||0;cmd('maneuver',i,MANP.includes(i)?String(p):'')}
 function drive(l,r){const s=$('#dspd').value/100;api('/api/drive',{l:+(l*s).toFixed(2),r:+(r*s).toFixed(2),ms:+$('#dms').value})}

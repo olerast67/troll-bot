@@ -8,6 +8,8 @@ First open the log with `pio device monitor` and the Sensors tab («Датчик
 
 The web panel and its messages are in Russian. The tables give the text on the screen in «quotes» and its meaning in English.
 
+The `selftest` command in the serial monitor tests the modules one by one. In a line with the verdict `FAIL` the text after the semicolon says what to check. The «Самопроверка» (self-test) block on the Sensors tab shows the same report with Russian hints. The format of the report is described in [testing.md](testing.md).
+
 Build and upload errors are covered at the end of [flashing.md](flashing.md).
 
 ## Board and boot
@@ -174,11 +176,12 @@ Build and upload errors are covered at the end of [flashing.md](flashing.md).
 
 ## How to report a bug
 
-If the tables did not help, open an issue at `https://github.com/olerast67/troll-bot/issues`. Attach four things.
+If the tables did not help, open an issue at `https://github.com/olerast67/troll-bot/issues`. Attach five things.
 
 1. The firmware version. It is shown at the bottom of the Update tab («Обновление») and in the first line of the log.
 2. The list of connected modules.
 3. The log from power-on to the error. Copy it from the `pio device monitor` window.
-4. A step-by-step description: what you did, what the robot did, what you expected.
+4. The report of the `selftest` command from the line `[SELFTEST] START` to the line `[SELFTEST] SUMMARY`.
+5. A step-by-step description: what you did, what the robot did, what you expected.
 
 Before you send it, remove the name of your Wi-Fi network and the line `settings: device password` from the log: it holds the device password. The firmware does not write the Wi-Fi password to the log.

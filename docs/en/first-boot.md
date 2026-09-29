@@ -38,6 +38,8 @@ The web panel is in Russian. This guide gives the meaning of each label in Engli
 
 The connection tables for each module are in [wiring.md](wiring.md).
 
+Every step can also be checked with the `selftest` command in the serial monitor or with the «Самопроверка» (self-test) block on the Sensors tab. The self-test prints one line per module, and a `FAIL` line says which wire to check. The commands for every step are collected in the "Bring-up module by module" section of [testing.md](testing.md).
+
 ## 1. Board and display
 
 1. Put jumpers on the inputs that have nothing connected yet: GPIO 1, 4, 5, 6 and 7 to GND. The reason is in the "Unconnected inputs" section of [wiring.md](wiring.md).
@@ -46,6 +48,8 @@ The connection tables for each module are in [wiring.md](wiring.md).
 4. Connect the cable and open the log with `pio device monitor`.
 
 During boot the screen shows closed eyes. After the `boot done` line the eyes open, the robot blinks and looks around.
+
+After `boot done` the firmware prints lines tagged `[BOOT]`: version, reset reason, modules found, free memory, settings and the network address. The command `selftest board fs` checks the flash size, the PSRAM and the sound files.
 
 If the picture is shifted, the colours are wrong or the screen is dark, go to the "Display tuning" section.
 
@@ -76,6 +80,8 @@ The panel, the access point and the update over Wi-Fi are protected by the same 
 ## 3. Sensors on the 3V3 rail
 
 These modules are powered from 3V3 and work when the robot is powered from USB. Connect them one at a time in this order. Watch the readings on the Sensors tab («Датчики»). It refreshes twice a second.
+
+The command `selftest i2c` shows which of the three modules on the I2C bus answer. The commands `selftest touch` and `selftest mic` ask you to touch the pads and to clap, and the report says whether the sensor reacted.
 
 | Module | Before connecting | Log line | What you see on the Sensors tab |
 |---|---|---|---|
@@ -191,6 +197,8 @@ The head must turn to the right, towards you. If it turns to the left, the head 
 ## 7. Motors
 
 Do the first motor run on a stand, with the wheels in the air.
+
+The direction of the wheels can also be checked without a stand. Hold the robot in your hands so that the three cliff sensors see nothing, and type `selftest motors` in the serial monitor. The wheels turn one after another for 0.3 seconds each: left forward, left back, right forward, right back. Before that the cliff sensors have to be calibrated on the desk and the «Колёса» (wheels) checkbox has to be on.
 
 ### On a stand
 
@@ -313,6 +321,8 @@ A correct picture: black background, bluish-white eyes, and red-orange eyes on t
 
 ST7735S modules from different batches differ in picture offset and colour order. The settings are in two files. After an edit, build and upload the firmware again.
 
+The command `selftest display` puts a test pattern on the screen for 5 seconds: a red corner top left, green top right, blue bottom left, yellow bottom right, a white frame along the border and the word `TEST` in the centre. The frame shows the offset, the corners show the colour order and the rotation.
+
 | What you see | What to change | File |
 |---|---|---|
 | A strip of garbage 2-3 pixels wide along one edge. | `cfg.offset_x` and `cfg.offset_y`. They are 2 and 1 now. Try 0 and 0, then 2 and 3. | `src/hal/display_config.h` |
@@ -359,3 +369,4 @@ The robot takes the time from the internet over Wi-Fi. Until the time is receive
 | [pranks.md](pranks.md) | The character of the robot and every prank step by step. |
 | [web-panel.md](web-panel.md) | Panel tabs, film mode, API routes. |
 | [troubleshooting.md](troubleshooting.md) | Problems by module. |
+| [testing.md](testing.md) | Console, self-test, log tags, host tests. |

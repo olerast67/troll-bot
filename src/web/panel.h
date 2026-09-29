@@ -15,6 +15,9 @@
 //   POST /api/calibrate/touch
 //   POST /api/heading/reset        "the owner is where I am facing"
 //   GET  /api/sounds               list of Sound names + whether a wav exists
+//   GET  /api/selftest             ?module=all|<name>[,<name>...] [&force=1]: starts a self-test and
+//                                  answers at once; "motors" needs the X-Troll header as well
+//   GET  /api/selftest/result      the results so far (poll while "running" is true)
 //   POST /api/reboot
 //   POST /update, /updatefs        OTA (see ota.h)
 //
@@ -35,11 +38,14 @@ class WifiManager;
 class AudioEngine;
 class MotionController;
 class NvsStore;
+class SelfTest;
 
 class WebPanel {
  public:
   void begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, AudioEngine& audio,
              MotionController& motion, NvsStore& store);
+  // Optional, before begin(): without it the self-test routes answer 503.
+  void attachSelfTest(SelfTest& st) { selftest_ = &st; }
 
  private:
   AsyncWebServer*   server_ = nullptr;
@@ -49,6 +55,7 @@ class WebPanel {
   AudioEngine*      audio_ = nullptr;
   MotionController* motion_ = nullptr;
   NvsStore*         store_ = nullptr;
+  SelfTest*         selftest_ = nullptr;
 };
 
 }  // namespace troll

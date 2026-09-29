@@ -24,6 +24,7 @@
 #include "hal/audio.h"
 #include "hal/motion.h"
 #include "hal/event_bus.h"
+#include "hal/selftest.h"
 #include "panel_html.h"
 
 #ifndef TROLL_FW_VERSION
@@ -46,6 +47,7 @@ constexpr const char* AUTH_REALM       = "Troll Bot";
 constexpr const char* CSRF_HEADER      = "X-Troll";
 constexpr const char* MSG_UPDATING     = "Идёт обновление, робот стоит на месте";
 constexpr const char* MSG_WHEELS_OFF   = "Колёса выключены в настройках";
+constexpr const char* MSG_NO_SELFTEST  = "Самопроверка недоступна";
 
 // Result of the last calibration asked from the panel (it runs later, on the comms task):
 // shown in the sensors tab. Static strings only.
@@ -590,6 +592,83 @@ void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, Audio
       o["wav"]  = audio_->hasWav((Sound)i);
     }
     sendJson(req, d);
+  });
+
+  // ---------------------------------------------------------------- self-test
+  // The test runs in its own task; both handlers only start it or copy its results.
+  s.on("/api/selftest/result", HTTP_GET, [this](AsyncWebServerRequest* req) {
+    if (selftest_ == nullptr) { sendErr(req, 503, MSG_NO_SELFTEST); return; }
+    std::unique_ptr<StReport> r(new StReport);
+    if (!selftest_->report(*r)) { sendErr(req, 503, "Занято, попробуй ещё раз"); return; }
+    JsonDocument d;
+    d["ok"]       = true;
+    d["running"]  = r->running;
+    d["runId"]    = r->runId;
+    d["current"]  = r->current >= 0 ? SelfTest::moduleName((StModule)r->current) : "";
+    d["prompt"]   = r->prompt;
+    d["promptRu"] = r->promptRu;
+    d["aborted"]  = r->aborted;
+    JsonArray a = d["results"].to<JsonArray>();
+    for (uint8_t i = 0; i < (uint8_t)StModule::_Count; i++) {
+      const StResult& x = r->results[i];
+      if (x.verdict == StVerdict::None) continue;
+      JsonObject o = a.add<JsonObject>();
+      o["module"]  = SelfTest::moduleName((StModule)i);
+      o["verdict"] = SelfTest::verdictName(x.verdict);
+      o["detail"]  = x.detail;
+      o["hint"]    = x.hint;
+      o["hintRu"]  = x.hintRu;
+    }
+    JsonObject sum = d["summary"].to<JsonObject>();
+    sum["pass"]  = r->pass;
+    sum["fail"]  = r->fail;
+    sum["skip"]  = r->skip;
+    sum["check"] = r->check;
+    sendJson(req, d);
+  });
+
+  s.on("/api/selftest", HTTP_GET, [this](AsyncWebServerRequest* req) {
+    if (selftest_ == nullptr) { sendErr(req, 503, MSG_NO_SELFTEST); return; }
+    uint32_t mask = 0;
+    if (req->hasParam("module")) {
+      String list = req->getParam("module")->value();
+      int from = 0;
+      while (from <= (int)list.length()) {
+        int to = list.indexOf(',', from);
+        if (to < 0) to = list.length();
+        String name = list.substring(from, to);
+        name.trim();
+        from = to + 1;
+        if (name.length() == 0) continue;
+        if (name.equalsIgnoreCase("all")) { mask |= SelfTest::kDefault; continue; }
+        const int m = SelfTest::moduleFromName(name.c_str());
+        if (m < 0) { sendErr(req, 400, "Нет такого модуля"); return; }
+        mask |= 1u << m;
+      }
+    }
+    if (mask == 0) mask = SelfTest::kDefault;
+    const bool force = req->hasParam("force") && req->getParam("force")->value() == "1";
+    // The wheels move: that needs a request from the panel page, not a link somebody opened.
+    if ((mask & SelfTest::kMotors) != 0 && !req->hasHeader(CSRF_HEADER)) {
+      sendErr(req, 403, "Проверку моторов запускает только страница панели");
+      return;
+    }
+    if (force && (mask & SelfTest::kMotors) == 0) { sendErr(req, 400, "force относится только к моторам"); return; }
+    const SelfTest::Start st = selftest_->start(mask, force);
+    switch (st) {
+      case SelfTest::Start::Ok: {
+        JsonDocument d;
+        d["ok"]      = true;
+        d["started"] = true;
+        d["mask"]    = mask;
+        d["msg"]     = "Проверяю, результаты появятся ниже";
+        sendJson(req, d);
+        break;
+      }
+      case SelfTest::Start::Busy:     sendErr(req, 409, "Проверка уже идёт"); break;
+      case SelfTest::Start::Updating: sendErr(req, 409, MSG_UPDATING); break;
+      default:                        sendErr(req, 503, MSG_NO_SELFTEST); break;
+    }
   });
 
   // ---------------------------------------------------------------- POST /api/reboot

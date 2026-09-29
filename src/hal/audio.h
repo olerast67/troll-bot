@@ -30,6 +30,7 @@ class AudioEngine : public IAudio {
   bool enabled() const { return enabled_; }
   // Which sounds have a wav on the filesystem (web panel).
   bool hasWav(Sound s) const;
+  bool speakerOk() const { return speaker_ != nullptr && speaker_->ok(); }
   // Buzzer imitation for a sound; exposed for tests of the tables.
   static const ToneStep* buzzerPattern(Sound s, uint8_t& count);
 

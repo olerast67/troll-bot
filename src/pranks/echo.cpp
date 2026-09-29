@@ -1,8 +1,14 @@
 // Troll Bot — echo: armed for five minutes. Every clap is answered, after a short pause,
 // with the same number of beeps. Shouting gets a mocking bla-bla-bla.
 //
-// Claps are derived from micPeak spikes (> MIC_CLAP_THRESHOLD, 400 ms refractory) and counted
-// within a 1.2 s window that closes early once 700 ms pass after the last clap.
+// A clap is a micPeak spike (> MIC_CLAP_THRESHOLD) that comes out of a quiet room and is over
+// within 150 ms; a shout crosses the same threshold but stays loud, so it is left to the
+// "loud" branch. Claps have a 400 ms refractory and are counted within a 1.2 s window that
+// closes early once 700 ms pass after the last clap.
+//
+// Nothing moves and nothing sounds while the claps are counted: the microphone is muted while
+// a servo or the buzzer runs (hal/sensors.cpp), a gesture on the first clap would swallow the
+// second and the third one.
 #include "pranks/pranks.h"
 
 namespace troll {
@@ -11,6 +17,8 @@ namespace {
 constexpr uint32_t kArmMs         = 5u * 60u * 1000u;
 constexpr uint32_t kFilmArmMs     = 60000;
 constexpr uint32_t kClapRefrMs    = 400;
+constexpr uint32_t kSpikeMaxMs    = 150;    // a clap is over within this, a shout is not
+constexpr uint16_t kQuietEnv      = MIC_LOUD_THRESHOLD / 2;   // a clap comes out of a quiet room
 constexpr uint32_t kWindowMs      = 1200;
 constexpr uint32_t kLastGapMs     = 700;
 constexpr uint32_t kAnswerDelayMs = 400;
@@ -30,6 +38,9 @@ void EchoPrank::start(Ctx& c) {
   hadClap_ = hadLoud_ = loudTracking_ = mocking_ = false;
   lastClapAt_ = firstClapAt_ = loudSince_ = lastLoudAt_ = 0;
   claps_ = toSend_ = 0;
+  spike_   = false;
+  spikeAt_ = 0;
+  prevEnv_ = c.s.micEnvelope;
   c.r.face.setScreen(true);
   c.r.face.setExpression(Expression::Neutral, 300);
   c.r.face.setIdle(true);
@@ -38,9 +49,21 @@ void EchoPrank::start(Ctx& c) {
 }
 
 bool EchoPrank::clapNow(const Ctx& c) {
-  if (c.s.micPeak <= MIC_CLAP_THRESHOLD) return false;
-  if (hadClap_ && elapsed(c.now, lastClapAt_) < kClapRefrMs) return false;
-  return true;
+  bool clap = false;
+  if (!spike_) {
+    if (c.s.micPeak > MIC_CLAP_THRESHOLD && prevEnv_ < kQuietEnv &&
+        (!hadClap_ || elapsed(c.now, lastClapAt_) >= kClapRefrMs)) {
+      spike_   = true;
+      spikeAt_ = c.now;
+    }
+  } else if (c.s.micPeak < MIC_TALK_THRESHOLD) {
+    clap   = elapsed(c.now, spikeAt_) <= kSpikeMaxMs;   // gone in time: a clap
+    spike_ = false;
+  } else if (elapsed(c.now, spikeAt_) > kSpikeMaxMs) {
+    spike_ = false;                                     // still loud: shouting, music
+  }
+  prevEnv_ = c.s.micEnvelope;
+  return clap;
 }
 
 void EchoPrank::loudCheck(Ctx& c) {
@@ -82,8 +105,7 @@ bool EchoPrank::update(Ctx& c) {
         lastClapAt_  = c.now;
         firstClapAt_ = c.now;
         claps_       = 1;
-        c.r.motion.gesture(Gesture::EarsPerk);
-        step_ = Step::Counting;
+        step_ = Step::Counting;                // silently: see the note at the top
       } else {
         loudCheck(c);
       }
@@ -101,6 +123,7 @@ bool EchoPrank::update(Ctx& c) {
     case Step::Delay:
       if (t_.due(c.now)) {
         toSend_ = claps_;
+        c.r.motion.gesture(Gesture::EarsPerk);
         c.r.face.setExpression(Expression::Mocking, 150);
         c.r.face.lookAt(pu::ownerSide(c), 0, 200);
         t_.set(c.now, 0);
@@ -117,6 +140,8 @@ bool EchoPrank::update(Ctx& c) {
           mocking_ = true;
           mock_.set(c.now, kMockMs);
           loudTracking_ = false;
+          spike_ = false;
+          prevEnv_ = c.s.micEnvelope;
           step_ = Step::Armed;
         }
       }

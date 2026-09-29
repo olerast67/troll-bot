@@ -35,6 +35,11 @@ class Brain {
   void command(const Command& c, uint32_t now);
   bool forcePrank(const char* name, uint32_t now);
   void stopPrank(uint32_t now);
+  // Pause (CmdId::Pause): the running prank is aborted, the wheels and the sound stop, and the
+  // brain leaves the body alone until resumed: no pranks, no reflexes, no idle fidgets, mood
+  // frozen. Events are still logged. Used by the self-test and the bring-up console.
+  void setPaused(bool on, uint32_t now);
+  bool paused() const { return paused_; }
 
   // Introspection.
   State       state() const { return state_; }
@@ -133,6 +138,12 @@ class Brain {
   bool   selfNoisy(uint32_t now) const;     // the robot itself is making noise: the mic is deaf
   static bool isBackground(const Prank* p); // prank that only waits and leaves the body free
   bool   backgroundRunning() const;         // such a prank is current and not driving right now
+  // ---- private additions (diagnostics)
+  void   logf(const char* fmt, ...) const   // one line to IRobot::log, no-op without a sink
+#if defined(__GNUC__)
+      __attribute__((format(printf, 2, 3)))
+#endif
+      ;
 
   IRobot&   r_;
   Settings& cfg_;
@@ -215,6 +226,10 @@ class Brain {
   uint32_t  selfNoiseUntil_ = 0;       // own sound / motors / servos: ignore the mic until then
   bool      prankMoved_ = false;       // the current prank has driven the wheels
   bool      resumed_ = false;          // booted by the deep-sleep timer, not by a person
+
+  // diagnostics (private additions)
+  bool      paused_ = false;
+  uint8_t   moodLogS_ = 0;             // seconds since the last [MOOD] line
 
   // face / idle bookkeeping (private additions)
   bool      sleepyFace_ = false;

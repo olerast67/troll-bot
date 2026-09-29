@@ -183,6 +183,8 @@ Press `RESET` on the board and watch the boot log. On reset the port disappears 
 | `wifi: access point` and the name `TROLL-xxxx` | The robot has started its own access point. |
 | `boot done` | Boot is finished. |
 
+After `boot done` come the lines tagged `[BOOT]`: version, reset reason, modules found, memory, settings and the network address. You can type commands into the serial monitor, for example `status` and `selftest`. The commands and the log tags are described in [testing.md](testing.md).
+
 If a module is not connected, a line with its name and the words `not found`, `no answer` or `MISSING` appears in the log once. The robot keeps working. According to the code, a board without a single module also reaches the `boot done` line.
 
 While the battery divider is not soldered to the board, put a jumper between GPIO 1 and GND. The firmware decides that no battery is connected when it sees less than 2.5 V on the input: the log shows the line `no battery measured`, and the robot does not react to a low charge. A floating input may read a voltage between 2.5 and 3.35 V. Then the firmware takes it for an empty battery and goes to deep sleep about 20 seconds after `boot done`. In deep sleep the COM port disappears from the system. You can wake the board with the `RESET` button.

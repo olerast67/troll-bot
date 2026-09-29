@@ -54,6 +54,7 @@ enum class CmdId : uint8_t {
   Gesture,        // arg = Gesture
   Maneuver,       // arg = Maneuver, text = optional numeric parameter
   Provoke,        // arg = Ev — inject a fake event
+  Pause,          // arg = 1 pause / 0 resume: no pranks, no reflexes, no idle (self-test, bring-up)
 };
 
 struct Command {
@@ -165,6 +166,15 @@ enum class Sound : uint8_t {
 
 const char* soundName(Sound s);     // "scream" → used for /sounds/scream.wav and the web panel
 Sound soundFromName(const char* n);
+
+// Names for the logs and the serial console ("TouchHead", "look_at_owner", "go_to_edge").
+// The *FromName lookups ignore case and '_', '-', ' '; they return -1 for an unknown name.
+const char* eventName(Ev e);
+const char* gestureName(Gesture g);
+const char* maneuverName(Maneuver m);
+int gestureFromName(const char* n);
+int maneuverFromName(const char* n);
+int expressionFromName(const char* n);
 
 // ------------------------------------------------------------ brain state
 enum class State : uint8_t {
@@ -285,6 +295,7 @@ struct Telemetry {
   bool       ownerHere = false;
   bool       quietHours = false;
   bool       honeymoon = false;
+  bool       paused = false;        // CmdId::Pause: the brain leaves the body alone
   uint8_t    prankCount = 0;
   PrankStat  pranks[24];
 };

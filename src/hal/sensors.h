@@ -57,6 +57,9 @@ class SensorHub {
   bool batteryPresent() const { return batt_.present(); }
   CliffSensors& cliff() { return cliff_; }
   TouchPads&    touch() { return touch_; }
+  // Diagnostics (self-test). Plain reads of values the sensor task owns: good enough to print.
+  void     imuBias(float& bx, float& by, float& bz) const { imu_.bias(bx, by, bz); }
+  uint32_t radarFrames() const { return radar_.frames(); }
 
  private:
   static void taskEntry(void* self);

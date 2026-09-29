@@ -11,6 +11,7 @@
 // positive Turn is a right turn, and a positive head position is the robot looking right.
 // Owner at ownerHeading_ → relative bearing wrapDeg(ownerHeading_ - heading) > 0 = on the right.
 #include "motion.h"
+#include "diag.h"
 #include <esp_random.h>
 #include <math.h>
 
@@ -126,6 +127,7 @@ void MotionController::begin(Motors& motors, Servos& servos, SensorHub& sensors)
   snapStale_ = false;
   brakeArmed_ = braking_ = false;
   servoNoise_ = false;
+  testReq_ = testActive_ = false;
   motors_->stop();
   log_i("motion: ready (servos %s)", servos_->ok() ? "ok" : "missing");
 }
@@ -150,8 +152,13 @@ void MotionController::loop() {
     tickGesture(now);
     tickManeuver(snap_, now);
 
+    if (testActive_ && (int32_t)(now - testUntil_) >= 0) testActive_ = false;
+
     float l = 0, r = 0;
-    if (mRun_ != Maneuver::None) {
+    if (testActive_) {
+      l = testL_;
+      r = testR_;
+    } else if (mRun_ != Maneuver::None) {
       l = mCmdL_;
       r = mCmdR_;
     } else if (driveActive_) {
@@ -290,6 +297,25 @@ void MotionController::relax() {
   portEXIT_CRITICAL(&mux_);
 }
 
+bool MotionController::testWheels(float left, float right, uint16_t ms) {
+  if (!motors_ || !sensors_ || wheelsLocked()) return false;
+  if (!__builtin_isfinite(left) || !__builtin_isfinite(right)) return false;
+  if (ms > 1000) ms = 1000;
+  portENTER_CRITICAL(&mux_);
+  testReqL_ = clampf(left, -1.f, 1.f);
+  testReqR_ = clampf(right, -1.f, 1.f);
+  testReqMs_ = ms;
+  testReq_ = true;
+  // The test owns the wheels: whatever was driving stops.
+  reqL_ = reqR_ = 0;
+  driveRequested_ = false;
+  if (mState_ == ManeuverState::Running) mState_ = ManeuverState::Idle;
+  mReqPending_ = false;
+  mCancelPending_ = true;
+  portEXIT_CRITICAL(&mux_);
+  return true;
+}
+
 void MotionController::rawServo(uint8_t ch, float deg) {
   if (ch >= SERVO_COUNT) return;
   portENTER_CRITICAL(&mux_);
@@ -310,8 +336,18 @@ void MotionController::consumeRequests(uint32_t now) {
   Maneuver newM = Maneuver::None;
   float   newP = 0;
   bool    gPend = false, mPend = false, mCancel = false, doRelax = false;
+  bool    tPend = false;
+  float   tL = 0, tR = 0;
+  uint16_t tMs = 0;
 
   portENTER_CRITICAL(&mux_);
+  if (testReq_) {
+    testReq_ = false;
+    tPend = true;
+    tL = testReqL_;
+    tR = testReqR_;
+    tMs = testReqMs_;
+  }
   for (uint8_t i = 0; i < SERVO_COUNT; ++i) {
     ax[i] = axisReq_[i];
     axisReq_[i].pending = false;
@@ -345,10 +381,21 @@ void MotionController::consumeRequests(uint32_t now) {
   portEXIT_CRITICAL(&mux_);
 
   // --- apply outside the lock, in call order: cancel, start, relax, gesture, axes, raw
+  if (mCancel || mPend || doRelax) testActive_ = false;   // stop / a new move ends a wheel test
+  if ((mCancel || doRelax || mPend) && mRun_ != Maneuver::None) {
+    diag.printf("[MAN] %s cancelled", maneuverName(mRun_));
+  }
   if (mCancel) {
     mRun_ = Maneuver::None;
     prim_ = Prim::None;
     mCmdL_ = mCmdR_ = 0;
+  }
+  if (tPend) {
+    testActive_ = tMs > 0 && (tL != 0.f || tR != 0.f);
+    testL_ = tL;
+    testR_ = tR;
+    testUntil_ = now + tMs;
+    driveActive_ = false;
   }
   if (mPend) startManeuverNow(newM, newP, snap_, now);
   if (doRelax) {
@@ -768,6 +815,14 @@ void MotionController::startManeuverNow(Maneuver m, float param, const SensorSna
   mTargetHeading_ = s.heading;
   prim_ = Prim::None;
   mCmdL_ = mCmdR_ = 0;
+  primFail_ = "unknown";
+  {
+    // Integers only: this runs on the motion task's stack.
+    const long tenths = lroundf(param * 10.f);
+    const long mag = tenths < 0 ? -tenths : tenths;
+    diag.printf("[MAN] %s start param=%s%ld.%ld", maneuverName(m), tenths < 0 ? "-" : "", mag / 10,
+                mag % 10);
+  }
 
   switch (m) {
     case Maneuver::Stop:
@@ -817,12 +872,19 @@ void MotionController::startManeuverNow(Maneuver m, float param, const SensorSna
       break;   // driven step by step in tickManeuver
 
     default:
-      finishManeuver(ManeuverState::Failed);
+      finishManeuver(ManeuverState::Failed, "unknown_maneuver");
       break;
   }
 }
 
-void MotionController::finishManeuver(ManeuverState st) {
+void MotionController::finishManeuver(ManeuverState st, const char* reason) {
+  if (mRun_ != Maneuver::None) {
+    if (st == ManeuverState::Done) {
+      diag.printf("[MAN] %s done", maneuverName(mRun_));
+    } else {
+      diag.printf("[MAN] %s failed reason=%s", maneuverName(mRun_), reason ? reason : "unknown");
+    }
+  }
   mRun_ = Maneuver::None;
   prim_ = Prim::None;
   mCmdL_ = mCmdR_ = 0;
@@ -881,6 +943,7 @@ MotionController::PrimResult MotionController::primTick(const SensorSnapshot& s,
         if ((primDuty_ > 0.f && front) || (primDuty_ < 0.f && s.cliff[2])) {
           l = r = 0;
           prim_ = Prim::None;
+          primFail_ = "cliff";
           return PrimResult::Failed;
         }
       }
@@ -909,6 +972,7 @@ MotionController::PrimResult MotionController::primTick(const SensorSnapshot& s,
       if (t > kTurnTimeoutMs) {
         l = r = 0;
         prim_ = Prim::None;
+        primFail_ = "turn_timeout";
         return PrimResult::Failed;
       }
       // Slow down over the last 20° so the gyro loop does not overshoot.
@@ -942,7 +1006,7 @@ void MotionController::tickManeuver(const SensorSnapshot& s, uint32_t now) {
     case Maneuver::TurnToHeading: {
       const PrimResult pr = primTick(s, now, l, r);
       if (pr != PrimResult::Running) {
-        finishManeuver(pr == PrimResult::Done ? ManeuverState::Done : ManeuverState::Failed);
+        finishManeuver(pr == PrimResult::Done ? ManeuverState::Done : ManeuverState::Failed, primFail_);
         return;
       }
       break;
@@ -950,9 +1014,9 @@ void MotionController::tickManeuver(const SensorSnapshot& s, uint32_t now) {
 
     case Maneuver::GoToEdge: {
       // Creep until a front sensor sees void, remember which one, back off 2 cm.
-      if (t > kGoToEdgeTimeoutMs) { finishManeuver(ManeuverState::Failed); return; }
+      if (t > kGoToEdgeTimeoutMs) { finishManeuver(ManeuverState::Failed, "timeout"); return; }
       if (mStep_ == 0) {
-        if (s.tofMm < kTofBlockedMm) { finishManeuver(ManeuverState::Failed); return; }
+        if (s.tofMm < kTofBlockedMm) { finishManeuver(ManeuverState::Failed, "blocked"); return; }
         if (fl || fr) {
           edgeFirst_ = (fl && fr) ? 2 : (fl ? 0 : 1);
           edgeAt_ = now;
@@ -966,7 +1030,7 @@ void MotionController::tickManeuver(const SensorSnapshot& s, uint32_t now) {
       if (mStep_ == 1) {
         const PrimResult pr = primTick(s, now, l, r);
         if (pr != PrimResult::Running) {
-          finishManeuver(pr == PrimResult::Done ? ManeuverState::Done : ManeuverState::Failed);
+          finishManeuver(pr == PrimResult::Done ? ManeuverState::Done : ManeuverState::Failed, primFail_);
           return;
         }
       }
@@ -987,17 +1051,17 @@ void MotionController::tickManeuver(const SensorSnapshot& s, uint32_t now) {
       //   step 2  backing 2 cm      → step 3
       //   step 3  turning left 15°  → step 1
       //   step 4  backing 1 cm      → Done
-      if (t > kAlignTimeoutMs) { finishManeuver(ManeuverState::Failed); return; }
+      if (t > kAlignTimeoutMs) { finishManeuver(ManeuverState::Failed, "timeout"); return; }
       switch (mStep_) {
         case 0: {
           const PrimResult pr = primTick(s, now, l, r);
-          if (pr == PrimResult::Failed) { finishManeuver(ManeuverState::Failed); return; }
+          if (pr == PrimResult::Failed) { finishManeuver(ManeuverState::Failed, primFail_); return; }
           if (pr == PrimResult::Done) { mStep_ = 1; mStepAt_ = now; l = r = 0; }
           break;
         }
         case 1:
           if (fl) {
-            if (++mCount_ > kAlignMaxFixes) { finishManeuver(ManeuverState::Failed); return; }
+            if (++mCount_ > kAlignMaxFixes) { finishManeuver(ManeuverState::Failed, "align"); return; }
             mStep_ = 2;
             primStraight(-2.f, kStraightDuty, true, now);
           } else if (fr) {
@@ -1012,13 +1076,13 @@ void MotionController::tickManeuver(const SensorSnapshot& s, uint32_t now) {
           break;
         case 2: {
           const PrimResult pr = primTick(s, now, l, r);
-          if (pr == PrimResult::Failed) { finishManeuver(ManeuverState::Failed); return; }
+          if (pr == PrimResult::Failed) { finishManeuver(ManeuverState::Failed, primFail_); return; }
           if (pr == PrimResult::Done) { mStep_ = 3; primTurn(-15.f, s.heading, now); }
           break;
         }
         case 3: {
           const PrimResult pr = primTick(s, now, l, r);
-          if (pr == PrimResult::Failed) { finishManeuver(ManeuverState::Failed); return; }
+          if (pr == PrimResult::Failed) { finishManeuver(ManeuverState::Failed, primFail_); return; }
           if (pr == PrimResult::Done) { mStep_ = 1; mStepAt_ = now; }
           break;
         }
@@ -1037,7 +1101,7 @@ void MotionController::tickManeuver(const SensorSnapshot& s, uint32_t now) {
       // sees desk again, and "steer right" is a forward arc toward the edge.
       //   FL void → the nose went into the edge: stop, back 1 cm, turn left 15°, resume.
       //   Done when the ToF sees the object (snapshot.objectAhead), Failed on timeout.
-      if (t > kFollowTimeoutMs) { finishManeuver(ManeuverState::Failed); return; }
+      if (t > kFollowTimeoutMs) { finishManeuver(ManeuverState::Failed, "no_object"); return; }
       if (s.objectAhead) { finishManeuver(ManeuverState::Done); return; }
       switch (mStep_) {
         case 0:
@@ -1056,13 +1120,13 @@ void MotionController::tickManeuver(const SensorSnapshot& s, uint32_t now) {
           break;
         case 1: {
           const PrimResult pr = primTick(s, now, l, r);
-          if (pr == PrimResult::Failed) { finishManeuver(ManeuverState::Failed); return; }
+          if (pr == PrimResult::Failed) { finishManeuver(ManeuverState::Failed, primFail_); return; }
           if (pr == PrimResult::Done) { mStep_ = 2; primTurn(-15.f, s.heading, now); }
           break;
         }
         default: {
           const PrimResult pr = primTick(s, now, l, r);
-          if (pr == PrimResult::Failed) { finishManeuver(ManeuverState::Failed); return; }
+          if (pr == PrimResult::Failed) { finishManeuver(ManeuverState::Failed, primFail_); return; }
           if (pr == PrimResult::Done) mStep_ = 0;
           break;
         }
@@ -1074,8 +1138,8 @@ void MotionController::tickManeuver(const SensorSnapshot& s, uint32_t now) {
       // Hang the nose over the edge: creep until BOTH front sensors see void. With one corner
       // over, pivot in place so the other corner catches up (pivot left advances the FR corner,
       // pivot right advances the FL corner). Motors stop on Done; the brain backs off later.
-      if (t > kEdgePeekTimeoutMs) { finishManeuver(ManeuverState::Failed); return; }
-      if (s.tofMm < kTofBlockedMm) { finishManeuver(ManeuverState::Failed); return; }
+      if (t > kEdgePeekTimeoutMs) { finishManeuver(ManeuverState::Failed, "timeout"); return; }
+      if (s.tofMm < kTofBlockedMm) { finishManeuver(ManeuverState::Failed, "blocked"); return; }
       if (fl && fr) {
         lastCliffAt_ = now;
         finishManeuver(ManeuverState::Done);
@@ -1090,7 +1154,7 @@ void MotionController::tickManeuver(const SensorSnapshot& s, uint32_t now) {
     case Maneuver::Dodge: {
       // 5 cm back, fast, then a random turn of about 30° either way.
       const PrimResult pr = primTick(s, now, l, r);
-      if (pr == PrimResult::Failed) { finishManeuver(ManeuverState::Failed); return; }
+      if (pr == PrimResult::Failed) { finishManeuver(ManeuverState::Failed, primFail_); return; }
       if (pr == PrimResult::Done) {
         if (mStep_ == 0) {
           mStep_ = 1;
@@ -1173,7 +1237,7 @@ void MotionController::tickManeuver(const SensorSnapshot& s, uint32_t now) {
     }
 
     default:
-      finishManeuver(ManeuverState::Failed);
+      finishManeuver(ManeuverState::Failed, "unknown_maneuver");
       return;
   }
 
@@ -1201,17 +1265,17 @@ void MotionController::applyDrive(float l, float r, const SensorSnapshot& s) {
     // Wheels switched off in the settings, or a firmware update is being written: nothing
     // moves, Wiggle included.
     l = r = 0;
-    if (mRun_ != Maneuver::None) finishManeuver(ManeuverState::Failed);
+    if (mRun_ != Maneuver::None) finishManeuver(ManeuverState::Failed, "wheels_off");
   } else if (stale && mRun_ != Maneuver::Wiggle) {
     tripped = true;
     // Blind: nothing may move the robot across the desk. Wiggle has no net travel and keeps
     // going. A direct drive() request is only held at zero, it resumes with fresh data.
     l = r = 0;
-    if (mRun_ != Maneuver::None) finishManeuver(ManeuverState::Failed);
+    if (mRun_ != Maneuver::None) finishManeuver(ManeuverState::Failed, "stale_sensors");
   } else if (immobile) {
-    if (mRun_ != Maneuver::Wiggle) {
+    if (mRun_ != Maneuver::Wiggle && !testActive_) {   // the wheel test runs in the hand
       l = r = 0;
-      if (mRun_ != Maneuver::None) finishManeuver(ManeuverState::Failed);
+      if (mRun_ != Maneuver::None) finishManeuver(ManeuverState::Failed, "not_on_desk");
       if (driveActive_) {
         driveActive_ = false;
         portENTER_CRITICAL(&mux_);
@@ -1233,7 +1297,7 @@ void MotionController::applyDrive(float l, float r, const SensorSnapshot& s) {
       tripped = true;
       lastCliffAt_ = s.t;
       if (mRun_ != Maneuver::None && !isCliffSignalManeuver(mRun_)) {
-        finishManeuver(ManeuverState::Failed);
+        finishManeuver(ManeuverState::Failed, "cliff");
       }
     } else if (spin && s.cliff[2] && mRun_ != Maneuver::Wiggle) {
       lastCliffAt_ = s.t;
@@ -1245,7 +1309,7 @@ void MotionController::applyDrive(float l, float r, const SensorSnapshot& s) {
         // Void or an obstacle in front as well, or a manual spin: no safe move from here.
         l = r = 0;
         tripped = true;
-        if (mRun_ != Maneuver::None) finishManeuver(ManeuverState::Failed);
+        if (mRun_ != Maneuver::None) finishManeuver(ManeuverState::Failed, "rear_void");
       }
     }
   }

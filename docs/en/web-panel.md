@@ -142,6 +142,25 @@ The tab shows the sensor readings and refreshes twice a second. An exclamation m
 
 The calibrations are described in [first-boot.md](first-boot.md).
 
+### Self-test
+
+The «Самопроверка» (self-test) block is on the Sensors tab under the calibration buttons. The robot tests its modules one by one and shows one row per module. Pranks and reflexes are off for the time of the test and come back by themselves afterwards.
+
+| Button | What it does |
+|---|---|
+| «Проверить всё» (test everything) | Tests every module except the motors. Takes up to 40 seconds. |
+| «Проверить моторы» (test the motors) | Turns every wheel for 0.3 seconds forward and back. Hold the robot in your hands so that the three cliff sensors see nothing. The test does not start on the desk. |
+| «Проверить модуль» (test a module) | Tests the module chosen in the list. |
+
+| Verdict | Meaning |
+|---|---|
+| «исправно» | The firmware tested the module by itself. |
+| «неисправно» | The firmware found a fault. The text under the data says what to check. |
+| «оцени сам» | A person is needed: look at the screen, listen to the sound, touch a pad, clap. |
+| «пропущено» | The module was not found or the test does not apply to it. |
+
+During the touch and the microphone test a request appears above the table: which pad to touch and when to clap. Every action gets 5 seconds. The modules and the data fields are described in [testing.md](testing.md).
+
 ## Settings tab («Настройки»)
 
 The settings are written to the memory of the robot with the Save button («Сохранить»). The Cancel button («Отменить») puts the saved values back into the fields. Until the settings have loaded from the robot, the Save button is disabled.
@@ -209,9 +228,23 @@ Every request passes HTTP Digest authentication: login `troll`, the device passw
 | `POST /api/calibrate/touch` | | Queues a calibration of the pads. The result is in the same field. |
 | `POST /api/heading/reset` | | Resets the heading to zero. |
 | `GET /api/sounds` | | The sound list with number, name and a flag that tells whether the wav file exists. |
+| `GET /api/selftest?module=all` | | Starts the self-test and answers at once. `module` is `all` or module names separated by commas, for example `touch,mic`. The `motors` module starts only with the header `X-Troll: 1`. The parameter `force=1` allows the motor test on the desk. When a test is already running or an update is in progress, the answer is 409. |
+| `GET /api/selftest/result` | | The results of the self-test. Repeat the request while the `running` field is `true`. |
 | `POST /api/reboot` | | Restarts the robot. |
 | `POST /update` | File in the form field `file` | Uploads the firmware. |
 | `POST /updatefs` | File in the form field `file` | Uploads the file system. |
+
+### The /api/selftest/result answer
+
+| Field | What it holds |
+|---|---|
+| `running` | Whether a test is running. |
+| `runId` | The number of the run since power-on. 0 means no test has been started. |
+| `current` | The name of the module being tested now. |
+| `prompt`, `promptRu` | The request to the person, in English and in Russian. |
+| `aborted` | The reason why the test did not take place. |
+| `results` | An array. Every module has the fields `module`, `verdict`, `detail`, `hint`, `hintRu`. `verdict` is `PASS`, `FAIL`, `SKIP` or `CHECK`. |
+| `summary` | The number of verdicts of each kind: `pass`, `fail`, `skip`, `check`. |
 
 ### /api/cmd commands
 

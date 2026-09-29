@@ -269,14 +269,14 @@ The prank is armed for 5 minutes.
 | Claps from one to six times in 1.2 seconds. | After 0.4 seconds it beeps the same number of times with a step of 0.2 seconds. Mocking face. |
 | Shouts for longer than 0.25 seconds. | Mumbles "bla-bla" and flaps its jaw. At most once in 3 seconds. |
 
-A clap is a microphone peak above 900. A shout is an envelope above 600. In film mode the prank is armed for 60 seconds.
+A clap is a microphone peak above 900 that begins in silence and is over within 0.15 seconds. A shout is an envelope above 600. While the robot counts claps it does not move and makes no sound: its own noise mutes the microphone, and the next clap would be lost. In film mode the prank is armed for 60 seconds.
 
 ### mimic
 
 The prank is armed for 5 minutes.
 
-1. The owner speaks: mocking face, the jaw flaps, "bla-bla" sounds. While the owner speaks, this repeats about every 2 seconds. After its own sound the robot listens for 0.9 seconds, so that it does not answer its own voice.
-2. The owner is silent for 0.8 seconds: the face is neutral at once.
+1. The owner speaks: mocking face, the jaw flaps, "bla-bla" sounds. While the owner speaks, this repeats about every 2.5 seconds. While the robot sounds and flaps its jaw, and for 1.2 seconds after, it does not hear the owner: the microphone is muted for that time, and the speech flag needs time to come up again. The mocking face stays on meanwhile.
+2. The robot hears again and the owner is silent for 0.8 seconds: the face is neutral.
 3. One episode lasts 8 seconds at most.
 4. After 1.5 seconds the robot is ready for the next time.
 

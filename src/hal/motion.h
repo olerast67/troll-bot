@@ -45,6 +45,11 @@ class MotionController : public IMotion {
   // Optional veto asked before the wheels move (main.cpp passes "a firmware update is
   // running"). The function must be cheap and callable from any task.
   void setInhibit(bool (*fn)()) { inhibit_ = fn; }
+  // Self-test hook: the wheels turn at the given duty (-1..1 per side) for `ms` (at most
+  // 1000), also while the robot is lifted: that is where the wheel test is meant to run.
+  // Refused (false) while the wheels are switched off or a firmware update runs. On the desk
+  // the cliff guard applies as usual; stale sensor data stops the wheels as usual. Any task.
+  bool testWheels(float left, float right, uint16_t ms);
 
  private:
   struct Axis {          // one servo, eased
@@ -69,7 +74,7 @@ class MotionController : public IMotion {
   void tickManeuver(const SensorSnapshot& s, uint32_t now);
   void setAxis(Axis& a, float target, uint16_t ms, uint32_t now);
   void applyDrive(float l, float r, const SensorSnapshot& s);
-  void finishManeuver(ManeuverState st);
+  void finishManeuver(ManeuverState st, const char* reason = nullptr);
 
   // --- task-side helpers
   void     consumeRequests(uint32_t now);
@@ -132,6 +137,14 @@ class MotionController : public IMotion {
   bool     brakeArmed_ = false, braking_ = false;
   uint32_t brakeUntil_ = 0;
   bool     servoNoise_ = false;        // what was last reported to SensorHub::setSelfNoise
+  // wheel test (self-test): request under mux_, the rest task only
+  bool     testReq_ = false;
+  float    testReqL_ = 0, testReqR_ = 0;
+  uint16_t testReqMs_ = 0;
+  bool     testActive_ = false;
+  float    testL_ = 0, testR_ = 0;
+  uint32_t testUntil_ = 0;
+  const char* primFail_ = "unknown";   // why the last driving primitive failed
 
   // gestures
   Gesture  gesture_ = Gesture::None;   // brain-facing; None = idle

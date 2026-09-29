@@ -3,6 +3,8 @@
 // and Tick1s once per simulated second. The body is the recording mock from mock_robot.h.
 #include <unity.h>
 #include <string.h>
+#include <string>
+#include <vector>
 #include "core/brain.h"
 #include "mock_robot.h"
 
@@ -72,6 +74,28 @@ Sim*      sim = nullptr;
 FakePrank fakeA("fake");
 FakePrank fakeB("silent");
 
+// The brain's log sink: every line lands here.
+std::vector<std::string> logLines;
+void logSink(const char* line) { logLines.push_back(line ? line : ""); }
+int logCount(const char* needle) {
+  int n = 0;
+  for (const std::string& l : logLines) n += l.find(needle) != std::string::npos ? 1 : 0;
+  return n;
+}
+int logIndex(const char* needle, int from = 0) {
+  for (int i = from; i < (int)logLines.size(); ++i) {
+    if (logLines[(size_t)i].find(needle) != std::string::npos) return i;
+  }
+  return -1;
+}
+void sendCmd(CmdId id, int32_t arg = 0, const char* text = nullptr) {
+  Command c;
+  c.id = id;
+  c.arg = arg;
+  if (text) strncpy(c.text, text, sizeof(c.text) - 1);
+  sim->brain.command(c, sim->now);
+}
+
 }  // namespace
 
 #define ASSERT_STATE(expected) TEST_ASSERT_EQUAL_INT((int)(expected), sim->stateInt())
@@ -80,6 +104,7 @@ extern "C" {
 void setUp(void) {
   fakeA = FakePrank("fake");
   fakeB = FakePrank("silent");
+  logLines.clear();
   sim = new Sim();
 }
 void tearDown(void) {
@@ -764,6 +789,215 @@ static void test_commands(void) {
   TEST_ASSERT_EQUAL_INT(1, fakeA.starts);
 }
 
+// ---------------------------------------------------------------- pause (self-test, console)
+
+static void test_pause_leaves_the_body_alone(void) {
+  sim->ownerPresent(true);
+  fakeA.ticksToRun = 1000000;
+  sim->brain.addPrank(&fakeA);
+  sim->begin();
+  TEST_ASSERT_TRUE(sim->brain.forcePrank("fake", sim->now));
+  sim->advance(1000);
+  ASSERT_STATE(State::Prank);
+  sim->brain.mood().grudge = 40;
+
+  sim->rob.resetCalls();
+  sendCmd(CmdId::Pause, 1);
+  TEST_ASSERT_TRUE(sim->brain.paused());
+  TEST_ASSERT_EQUAL_INT(1, fakeA.aborts);                 // the prank was aborted, not dropped
+  ASSERT_STATE(State::Idle);
+  TEST_ASSERT_EQUAL_STRING("", sim->brain.currentPrankName());
+  TEST_ASSERT_TRUE(sim->rob.motion.stops >= 1);
+  TEST_ASSERT_TRUE(sim->rob.motion.cancels >= 1);
+  TEST_ASSERT_TRUE(sim->rob.audio.stops >= 1);
+  TEST_ASSERT_TRUE(sim->rob.face.screen);
+  TEST_ASSERT_FALSE(sim->rob.face.idle);
+  TEST_ASSERT_TRUE(sim->telemetry().paused);
+
+  // Paused: no reflexes, no safety choreography, no pranks, no idle fidgets, mood frozen.
+  sim->rob.resetCalls();
+  const float grudge = sim->brain.mood().grudge;
+  const float boredom = sim->brain.mood().boredom;
+  sim->post(Ev::TouchHead);
+  sim->post(Ev::Shake);
+  sim->post(Ev::FakeButton);
+  sim->snap.freeFall = true;
+  sim->advance(2000);
+  sim->snap.freeFall = false;
+  sim->snap.lifted = true;
+  sim->advance(2000);
+  sim->snap.lifted = false;
+  sim->snap.vbat = 3.0f;
+  sim->advance(3 * 60 * kMin, 500);
+  sim->snap.vbat = 4.0f;
+  ASSERT_STATE(State::Idle);
+  TEST_ASSERT_EQUAL_INT(1, fakeA.starts);
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.audio.plays);
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.motion.gestures);
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.motion.maneuvers);
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.face.sets);
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.power.requests);
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, grudge, sim->brain.mood().grudge);
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, boredom, sim->brain.mood().boredom);
+
+  // A prank cannot be forced, the robot cannot be sent to sleep...
+  TEST_ASSERT_FALSE(sim->brain.forcePrank("fake", sim->now));
+  sendCmd(CmdId::ForcePrank, 0, "fake");
+  sendCmd(CmdId::Sleep);
+  TEST_ASSERT_EQUAL_INT(1, fakeA.starts);
+  ASSERT_STATE(State::Idle);
+  // ...but the body answers direct commands: that is what the pause is for.
+  sendCmd(CmdId::Say, 0, "beep");
+  TEST_ASSERT_EQUAL_INT((int)Sound::Beep, (int)sim->rob.audio.lastSound);
+  sendCmd(CmdId::Gesture, (int32_t)Gesture::Nod);
+  TEST_ASSERT_EQUAL_INT((int)Gesture::Nod, (int)sim->rob.motion.lastGesture);
+  sendCmd(CmdId::Express, (int32_t)Expression::Evil);
+  TEST_ASSERT_EQUAL_INT((int)Expression::Evil, (int)sim->rob.face.last);
+  sendCmd(CmdId::Maneuver, (int32_t)Maneuver::Forward, "3");
+  TEST_ASSERT_EQUAL_INT((int)Maneuver::Forward, (int)sim->rob.motion.lastManeuver);
+  sendCmd(CmdId::Pause, 1);                               // twice is harmless
+  TEST_ASSERT_TRUE(sim->brain.paused());
+
+  // Resume: the robot is itself again and pranks come back.
+  sendCmd(CmdId::Pause, 0);
+  TEST_ASSERT_FALSE(sim->brain.paused());
+  TEST_ASSERT_FALSE(sim->telemetry().paused);
+  ASSERT_STATE(State::Idle);
+  TEST_ASSERT_TRUE(sim->rob.face.idle);
+  TEST_ASSERT_TRUE(sim->rob.face.screen);
+  TEST_ASSERT_EQUAL_INT((int)Expression::Neutral, (int)sim->rob.face.last);
+  fakeA.ticksToRun = 0;
+  sim->advance(3 * 60 * kMin, 500);
+  TEST_ASSERT_TRUE(fakeA.starts >= 2);
+  // The reflexes are back as well.
+  sim->advance(5000);
+  sim->post(Ev::FreeFall);
+  ASSERT_STATE(State::Falling);
+}
+
+static void test_pause_from_any_state(void) {
+  sim->ownerPresent(true);
+  sim->begin();
+  sendCmd(CmdId::Sleep);
+  ASSERT_STATE(State::Sleep);
+  TEST_ASSERT_FALSE(sim->rob.face.screen);
+  sendCmd(CmdId::Pause, 1);
+  ASSERT_STATE(State::Idle);
+  TEST_ASSERT_TRUE(sim->rob.face.screen);                 // the display test needs the screen
+  sendCmd(CmdId::Pause, 0);
+
+  sim->snap.lifted = true;
+  sim->tick();
+  ASSERT_STATE(State::Held);
+  sendCmd(CmdId::Pause, 1);
+  ASSERT_STATE(State::Idle);
+  sim->rob.resetCalls();
+  sim->advance(10000);
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.audio.plays);          // no protest beeps during the test
+  sendCmd(CmdId::Pause, 0);
+  sim->tick();
+  ASSERT_STATE(State::Held);                              // still in the hand: picked up again
+}
+
+// ---------------------------------------------------------------- log sink
+
+static void test_log_lines(void) {
+  sim->rob.api.log = logSink;
+  sim->ownerPresent(true);
+  fakeA.ticksToRun = 5;
+  sim->brain.addPrank(&fakeA);
+  sim->begin();
+  TEST_ASSERT_TRUE(logIndex("[BRAIN] state boot -> idle") >= 0);
+  TEST_ASSERT_TRUE(logIndex("[BRAIN] next prank in ") >= 0);
+
+  // Events: the name and the argument, never Tick1s.
+  sim->post(Ev::TouchNose, 2);
+  char want[64];
+  snprintf(want, sizeof(want), "[EV] t=%lu TouchNose arg=2", (unsigned long)sim->now);
+  TEST_ASSERT_EQUAL_INT(1, logCount(want));
+  TEST_ASSERT_TRUE(logIndex("[BRAIN] state idle -> reflex") >= 0);
+  sim->advance(5000);
+  TEST_ASSERT_EQUAL_INT(0, logCount("Tick1s"));
+  TEST_ASSERT_TRUE(logIndex("[BRAIN] state reflex -> idle") >= 0);
+
+  // A prank from start to the learning step.
+  TEST_ASSERT_TRUE(sim->brain.forcePrank("fake", sim->now));
+  const int start = logIndex("[BRAIN] prank start fake forced=1");
+  TEST_ASSERT_TRUE(start >= 0);
+  TEST_ASSERT_TRUE(logIndex("[BRAIN] state idle -> prank") >= 0);
+  sim->advance(1000);
+  sim->post(Ev::Clap, 1200);
+  const int end = logIndex("[BRAIN] prank end fake aborted=0 reacted=0 learned=0.50", start);
+  TEST_ASSERT_TRUE(end > start);
+  TEST_ASSERT_TRUE(logIndex("[BRAIN] state prank -> idle", start) > start);
+  TEST_ASSERT_TRUE(logIndex("[BRAIN] next prank in ", end) > end);
+  TEST_ASSERT_TRUE(logIndex(" Clap arg=1200") >= 0);
+  sim->advance(40000);
+  TEST_ASSERT_TRUE(logIndex("[BRAIN] learn fake reacted=1 learned=0.57 runs=1", end) > end);
+
+  // Aborted by a reflex.
+  fakeA.ticksToRun = 100000;
+  TEST_ASSERT_TRUE(sim->brain.forcePrank("fake", sim->now));
+  sim->advance(1000);
+  sim->post(Ev::Shake);
+  TEST_ASSERT_TRUE(logIndex("[BRAIN] prank end fake aborted=1") >= 0);
+
+  // Refusals say why.
+  TEST_ASSERT_FALSE(sim->brain.forcePrank("nope", sim->now));
+  TEST_ASSERT_TRUE(logIndex("[BRAIN] prank refused nope reason=unknown") >= 0);
+
+  // The mood once a minute.
+  logLines.clear();
+  sim->advance(5 * kMin, 200);
+  const int moods = logCount("[MOOD] bored=");
+  TEST_ASSERT_TRUE(moods >= 4 && moods <= 6);
+  const int m = logIndex("[MOOD] bored=");
+  TEST_ASSERT_TRUE(logLines[(size_t)m].find(" grudge=") != std::string::npos);
+  TEST_ASSERT_TRUE(logLines[(size_t)m].find(" bold=") != std::string::npos);
+  TEST_ASSERT_TRUE(logLines[(size_t)m].find(" fatigue=") != std::string::npos);
+
+  // Paused: events are still logged (bring-up), nothing else happens.
+  sendCmd(CmdId::Pause, 1);
+  TEST_ASSERT_TRUE(logIndex("[BRAIN] paused") >= 0);
+  logLines.clear();
+  sim->post(Ev::TouchHead, 0);
+  TEST_ASSERT_EQUAL_INT(1, logCount(" TouchHead arg=0"));
+  TEST_ASSERT_EQUAL_INT(0, logCount("[BRAIN] state"));
+  TEST_ASSERT_FALSE(sim->brain.forcePrank("fake", sim->now));
+  TEST_ASSERT_TRUE(logIndex("[BRAIN] prank refused fake reason=paused") >= 0);
+  sendCmd(CmdId::Pause, 0);
+  TEST_ASSERT_TRUE(logIndex("[BRAIN] resumed") >= 0);
+
+  // Every line is one line, starts with its tag and fits the buffer.
+  for (const std::string& l : logLines) {
+    TEST_ASSERT_TRUE(l.size() > 4 && l.size() < 128);
+    TEST_ASSERT_EQUAL_CHAR('[', l[0]);
+    TEST_ASSERT_TRUE(l.find('\n') == std::string::npos);
+  }
+}
+
+static void test_names_for_the_console(void) {
+  TEST_ASSERT_EQUAL_STRING("TouchHead", eventName(Ev::TouchHead));
+  TEST_ASSERT_EQUAL_STRING("Tick1s", eventName(Ev::Tick1s));
+  TEST_ASSERT_EQUAL_STRING("?", eventName(Ev::_Count));
+  for (int i = 0; i < (int)Gesture::_Count; ++i) {
+    TEST_ASSERT_EQUAL_INT(i, gestureFromName(gestureName((Gesture)i)));
+  }
+  for (int i = 0; i < (int)Maneuver::_Count; ++i) {
+    TEST_ASSERT_EQUAL_INT(i, maneuverFromName(maneuverName((Maneuver)i)));
+  }
+  for (int i = 0; i < (int)Expression::_Count; ++i) {
+    TEST_ASSERT_EQUAL_INT(i, expressionFromName(expressionName((Expression)i)));
+  }
+  TEST_ASSERT_EQUAL_INT((int)Gesture::PawSwipe, gestureFromName("PawSwipe"));
+  TEST_ASSERT_EQUAL_INT((int)Gesture::LookAtOwner, gestureFromName("look-at-owner"));
+  TEST_ASSERT_EQUAL_INT((int)Maneuver::GoToEdge, maneuverFromName("GoToEdge"));
+  TEST_ASSERT_EQUAL_INT((int)Expression::Evil, expressionFromName("EVIL"));
+  TEST_ASSERT_EQUAL_INT(-1, gestureFromName("moonwalk"));
+  TEST_ASSERT_EQUAL_INT(-1, maneuverFromName(""));
+  TEST_ASSERT_EQUAL_INT(-1, expressionFromName(nullptr));
+}
+
 static void test_names_round_trip(void) {
   for (int i = 1; i < (int)Sound::_Count; ++i) {
     const Sound s = (Sound)i;
@@ -817,6 +1051,10 @@ static int runAll(void) {
   RUN_TEST(test_sleep_command_is_not_deep_sleep);
   RUN_TEST(test_sleep_after_owner_leaves_and_wake_on_touch);
   RUN_TEST(test_commands);
+  RUN_TEST(test_pause_leaves_the_body_alone);
+  RUN_TEST(test_pause_from_any_state);
+  RUN_TEST(test_log_lines);
+  RUN_TEST(test_names_for_the_console);
   RUN_TEST(test_names_round_trip);
   return UNITY_END();
 }

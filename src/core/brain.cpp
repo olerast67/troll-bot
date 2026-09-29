@@ -2,6 +2,7 @@
 // telemetry. Pure C++: no Arduino, no millis(), no esp_random(). Time arrives as `now` (ms),
 // randomness through the injected Rng, and every body call goes through IRobot and returns
 // at once. See ARCHITECTURE.md sections 1 and 6 for the behaviour this implements.
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -76,6 +77,10 @@ constexpr float kFatigueSound       = 10.f;
 constexpr float kSleepyBoredom      = 85.f;
 constexpr float kLearnRate          = 0.15f;
 constexpr float kSchemingHeheChance = 0.4f;
+
+// ---- diagnostics
+constexpr uint8_t kMoodLogEveryS = 60;
+constexpr size_t  kLogLineMax    = 128;
 
 // ---- battery. Below kVbatAbsent nothing is connected to the divider (USB only, hidden switch
 // off, divider not wired): a protected 1S cell never reads that low. Not a low battery.
@@ -209,7 +214,18 @@ bool Brain::currentIs(const char* name) const {
 
 void Brain::setFace(Expression e, uint16_t ms) { r_.face.setExpression(e, ms); }
 
+void Brain::logf(const char* fmt, ...) const {
+  if (!r_.log) return;
+  char line[kLogLineMax];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(line, sizeof(line), fmt, ap);
+  va_end(ap);
+  r_.log(line);
+}
+
 void Brain::setState(State s, uint32_t now) {
+  if (s != state_) logf("[BRAIN] state %s -> %s", stateName(state_), stateName(s));
   state_ = s;
   stateSince_ = now;
   r_.face.setIdle(s == State::Idle);
@@ -260,10 +276,22 @@ void Brain::onEvent(const Event& e, uint32_t now) {
   if (state_ == State::Boot) return;
   now_ = now;
 
+  // Every event is logged as it arrives, also the ones dropped below and while paused (that is
+  // how the pads and the microphone are checked during bring-up). Tick1s is left out.
+  if (e.type != Ev::Tick1s && e.type != Ev::None && e.type < Ev::_Count) {
+    logf("[EV] t=%lu %s arg=%ld", (unsigned long)now, eventName(e.type), (long)e.arg);
+  }
+  if (paused_) return;
+
   if (e.type == Ev::Tick1s) {
     moodTick(1.0f);
     quietHours_ = inQuietHours();
     if (elapsed(now, lastSave_) >= kSaveEveryMs) save();
+    if (++moodLogS_ >= kMoodLogEveryS) {
+      moodLogS_ = 0;
+      logf("[MOOD] bored=%.1f grudge=%.1f bold=%.1f fatigue=%.1f", (double)mood_.boredom,
+           (double)mood_.grudge, (double)mood_.boldness, (double)mood_.fatigue);
+    }
     return;
   }
   if (e.type == Ev::TimeSynced) {
@@ -302,6 +330,10 @@ void Brain::tick(const SensorSnapshot& s, uint32_t now) {
   if (state_ == State::Boot) return;
   s_ = s;
   now_ = now;
+  if (paused_) {                 // the body belongs to the self-test / the console
+    lastTick_ = now;
+    return;
+  }
 
   // Self-noise window: while the robot sounds or moves (and a moment after) the mic is deaf,
   // for the events (onEvent) and for the pranks that read the snapshot (echo, mimic, fake_notif).
@@ -347,7 +379,11 @@ void Brain::command(const Command& c, uint32_t now) {
     case CmdId::StopPrank:
       stopPrank(now);
       break;
+    case CmdId::Pause:
+      setPaused(c.arg != 0, now);
+      break;
     case CmdId::Sleep:
+      if (paused_) break;
       if (state_ != State::Falling && state_ != State::Held) enterSleep(now, true);
       break;
     case CmdId::Wake:
@@ -402,9 +438,15 @@ void Brain::command(const Command& c, uint32_t now) {
 
 bool Brain::forcePrank(const char* name, uint32_t now) {
   Prank* p = findPrank(name);
-  if (!p) return false;
-  if (p->needsWheels() && !cfg_.wheelsEnabled) return false;             // wheels are off: no driving
-  if (state_ == State::Falling || state_ == State::Held) return false;   // the body is not on the desk
+  const char* refused = nullptr;
+  if (!p) refused = "unknown";
+  else if (paused_) refused = "paused";
+  else if (p->needsWheels() && !cfg_.wheelsEnabled) refused = "wheels_off";            // no driving
+  else if (state_ == State::Falling || state_ == State::Held) refused = "not_on_desk";
+  if (refused) {
+    logf("[BRAIN] prank refused %.15s reason=%s", name ? name : "", refused);
+    return false;
+  }
   if (state_ == State::Sleep) wake(now);
   preempt(now);
   setState(State::Idle, now);
@@ -428,6 +470,39 @@ void Brain::stopPrank(uint32_t now) {
   watched_ = nullptr;
   reacted_ = false;
   setFace(Expression::Neutral, 300);
+}
+
+void Brain::setPaused(bool on, uint32_t now) {
+  if (state_ == State::Boot || on == paused_) return;
+  if (on) {
+    preempt(now);                                  // aborts the prank: the body is restored
+    watchingReaction_ = false;                     // a test is not a reaction to anything
+    watched_ = nullptr;
+    reacted_ = false;
+    sleepByCommand_ = false;
+    r_.motion.cancelManeuver();
+    r_.motion.stop();
+    r_.audio.stop();
+    r_.face.setScreen(true);
+    setFace(Expression::Neutral, 200);
+    setState(State::Idle, now);
+    r_.face.setIdle(false);                        // a still face: nothing moves by itself
+    paused_ = true;
+    logf("[BRAIN] paused");
+    return;
+  }
+  paused_ = false;
+  // Timers that ran while nothing was looked at start over.
+  liftedSeenAt_ = vbatOkAt_ = vbatNotLowAt_ = now;
+  selfNoiseUntil_ = now;
+  ownerLeftAt_ = now;
+  lastTick_ = now;
+  r_.face.setScreen(true);
+  setFace(Expression::Neutral, 300);
+  r_.face.setIdle(true);
+  nextIdleAt_ = now + rng_.range(kIdleMinMs, kIdleMaxMs);
+  logf("[BRAIN] resumed");
+  scheduleNext(now);
 }
 
 // ================================================================ owner presence & mood
@@ -547,6 +622,7 @@ void Brain::telemetry(Telemetry& t, uint32_t now) const {
   t.ownerHere = ownerHere_;
   t.quietHours = quietHours_;
   t.honeymoon = honeymoon;
+  t.paused = paused_;
 
   const uint8_t maxOut = (uint8_t)(sizeof(t.pranks) / sizeof(t.pranks[0]));
   const uint8_t n = prankCount_ < maxOut ? prankCount_ : maxOut;
@@ -812,6 +888,7 @@ void Brain::scheduleNext(uint32_t now) {
   const uint32_t wait = rng_.expo((uint32_t)((float)mean * f));
   const uint32_t floor = cfg_.filmMode ? kFilmMinGapMs : kMinGapMs;
   nextPrankAt_ = now + (wait < floor ? floor : wait);
+  logf("[BRAIN] next prank in %lu s", (unsigned long)((nextPrankAt_ - now) / 1000u));
 }
 
 bool Brain::prankAllowed(const Prank* p, uint32_t now) const { return prankAllowed(p, now, false); }
@@ -889,6 +966,7 @@ void Brain::startPrank(Prank* p, uint32_t now, bool forced) {
   faceResetPending_ = false;
   idlePending_ = 0;
   setState(State::Prank, now);
+  logf("[BRAIN] prank start %s forced=%d", p->name(), forced ? 1 : 0);
   Ctx c = ctx(now);
   p->start(c);
 }
@@ -905,6 +983,9 @@ void Brain::finishPrank(uint32_t now, bool aborted) {
   if (p->needsWheels()) mood_.fatigue += kFatigueWheels;
   else if (p->makesNoise()) mood_.fatigue += kFatigueSound;
   mood_.clamp();
+  // reacted / learned as they stand now; the reaction window closes later, see "[BRAIN] learn".
+  logf("[BRAIN] prank end %s aborted=%d reacted=%d learned=%.2f", p->name(), aborted ? 1 : 0,
+       (watched_ == p && reacted_) ? 1 : 0, (double)p->learned);
   if (state_ == State::Prank) {
     setState(State::Idle, now);
     if (!aborted) {                                // let the payoff face linger, then neutral
@@ -938,6 +1019,8 @@ void Brain::learn(uint32_t now) {
   char key[16];
   runsKey(key, sizeof(key), p->name());
   r_.store.putI(key, p->runs);
+  logf("[BRAIN] learn %s reacted=%d learned=%.2f runs=%u", p->name(), reacted_ ? 1 : 0,
+       (double)p->learned, (unsigned)p->runs);
   reacted_ = false;
 }
 

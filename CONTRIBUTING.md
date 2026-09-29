@@ -186,13 +186,15 @@ The brain and the pranks compile on the PC without any Arduino code. `platformio
 
 ```
 pio test -e native
-pio test -e native -f test_brain      # one test folder
+pio test -e native -f test_brain      # one test folder: test_brain or test_pranks
 pio test -e native -v                 # with output
 ```
 
 You need a host C++17 compiler on the PATH: gcc or clang on Linux and macOS, MinGW-w64 (MSYS2) on Windows.
 
-Tests live in `test/test_brain/test_brain.cpp`. They build a mock `IRobot` that records every call (`setExpression`, `gesture`, `play`, `startManeuver`...) and answers `maneuverState()` / `gestureBusy()` as the test tells it to, a `Settings` with the values the test needs, and an `Rng` with a deterministic xorshift, and then drive the brain with `onEvent()` / `tick()` by hand, advancing `now` in 20 ms steps.
+The real pranks are tested in `test/test_pranks/test_pranks.cpp` against a simulated body from `test/common/sim_robot.h`: maneuvers and gestures take simulated time, sounds keep the robot busy, the sensors follow a scripted timeline, and every body call lands in one trace that a test can check for order. A new prank gets its tests there: the happy path, every failure path, `abort()` at several points, film mode against normal mode. See [docs/en/testing.md](docs/en/testing.md).
+
+The brain itself is tested in `test/test_brain/test_brain.cpp`. These tests build a mock `IRobot` that records every call (`setExpression`, `gesture`, `play`, `startManeuver`...) and answers `maneuverState()` / `gestureBusy()` as the test tells it to, a `Settings` with the values the test needs, and an `Rng` with a deterministic xorshift, and then drive the brain with `onEvent()` / `tick()` by hand, advancing `now` in 20 ms steps.
 
 For a new prank, add a test that at least:
 

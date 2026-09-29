@@ -54,6 +54,11 @@ constexpr uint16_t COL_BROW        = rgb565(96, 96, 112);
 constexpr uint16_t COL_TONGUE      = rgb565(255, 96, 140);
 constexpr uint16_t COL_TONGUE_LINE = rgb565(200, 40, 90);
 constexpr uint16_t COL_TEXT        = rgb565(235, 235, 240);
+constexpr uint16_t COL_TEST_RED    = rgb565(255, 0, 0);
+constexpr uint16_t COL_TEST_GREEN  = rgb565(0, 255, 0);
+constexpr uint16_t COL_TEST_BLUE   = rgb565(0, 0, 255);
+constexpr uint16_t COL_TEST_YELLOW = rgb565(255, 255, 0);
+constexpr int      TEST_CORNER     = 30;
 
 // Eye palette (rgb888 components, eased like every other eye parameter).
 constexpr float EYE_R = 120, EYE_G = 230, EYE_B = 255;    // cyan-white
@@ -232,6 +237,14 @@ void Face::setIdle(bool on) {
   portEXIT_CRITICAL(&mux_);
 }
 
+void Face::testPattern(uint16_t ms) {
+  const uint32_t until = millis() + ms;
+  portENTER_CRITICAL(&mux_);
+  testUntil_ = until;
+  testOn_ = ms != 0;
+  portEXIT_CRITICAL(&mux_);
+}
+
 // ================================================================ frame (face task)
 
 void Face::renderFrame(uint32_t now) {
@@ -246,9 +259,11 @@ void Face::renderFrame(uint32_t now) {
   float      lookReqX, lookReqY;
   uint16_t   lookReqMs;
   uint32_t   blinkReq, flashUntil, textUntil;
-  bool       screenOn, idle;
+  bool       screenOn, idle, testOn;
   uint8_t    textSeq;
   portENTER_CRITICAL(&mux_);
+  if (testOn_ && due(now, testUntil_)) testOn_ = false;
+  testOn = testOn_;
   exprSeq = exprSeq_;
   exprReq = pendingExpr_;
   exprMs = pendingTransMs_;
@@ -296,7 +311,9 @@ void Face::renderFrame(uint32_t now) {
   LGFX* gfx = G(gfx_);
 
   // ---- 4. draw
-  if (!due(now, flashUntil)) {
+  if (testOn) {
+    drawTestPattern();                          // self-test: the panel itself is what is looked at
+  } else if (!due(now, flashUntil)) {
     spr->fillScreen(COL_WHITE);                 // scream flash wins over everything
   } else if (!screenOn) {
     spr->fillScreen(COL_BG);                    // "dead" / "sleep": pitch black every frame
@@ -770,6 +787,22 @@ void Face::layoutCaption() {
     if (tmp[i] == ' ') bestSpace = (uint8_t)i;
   }
   captionSplit_ = bestSpace ? bestSpace : bestAny;
+}
+
+void Face::drawTestPattern() {
+  lgfx::LGFX_Sprite* s = S(sprite_);
+  s->fillScreen(COL_BG);
+  s->fillRect(0, 0, TEST_CORNER, TEST_CORNER, COL_TEST_RED);
+  s->fillRect(TFT_W - TEST_CORNER, 0, TEST_CORNER, TEST_CORNER, COL_TEST_GREEN);
+  s->fillRect(0, TFT_H - TEST_CORNER, TEST_CORNER, TEST_CORNER, COL_TEST_BLUE);
+  s->fillRect(TFT_W - TEST_CORNER, TFT_H - TEST_CORNER, TEST_CORNER, TEST_CORNER, COL_TEST_YELLOW);
+  s->drawRect(0, 0, TFT_W, TFT_H, COL_WHITE);
+  s->setFont(&lgfx::fonts::efontJA_10);
+  s->setTextSize(2);
+  s->setTextColor(COL_WHITE);
+  s->setTextDatum(lgfx::textdatum_t::middle_center);
+  s->drawString("TEST", TFT_W / 2, TFT_H / 2);
+  s->setTextSize(1);
 }
 
 void Face::drawCaption() {

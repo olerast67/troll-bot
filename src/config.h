@@ -172,17 +172,21 @@
 #define TASK_MOTION_HZ     50
 #define TASK_BRAIN_HZ      50
 #define TASK_SENSORS_STACK 6144
-#define TASK_MOTION_STACK  4096
+#define TASK_MOTION_STACK  5120
 #define TASK_FACE_STACK    8192
 #define TASK_BRAIN_STACK   8192
 #define TASK_AUDIO_STACK   6144
 #define TASK_COMMS_STACK   12288
+#define TASK_CONSOLE_STACK 8192
+#define TASK_SELFTEST_STACK 8192
 #define TASK_PRIO_SENSORS  4
 #define TASK_PRIO_MOTION   3
 #define TASK_PRIO_BRAIN    2
 #define TASK_PRIO_FACE     1
 #define TASK_PRIO_AUDIO    1
 #define TASK_PRIO_COMMS    1
+#define TASK_PRIO_CONSOLE  1
+#define TASK_PRIO_SELFTEST 1
 #define CORE_REALTIME      1   // sensors, motion, brain, face
 #define CORE_NETWORK       0   // audio, comms, Wi-Fi
 
@@ -199,6 +203,22 @@
 #define DEEP_SLEEP_PARK_MAX_MS      12000      // main waits this long for the goodbye sound
 #define DEEP_SLEEP_PROBE_RADAR_MS   3000       // timer wake: listen to the radar this long, silently
 #define DEEP_SLEEP_PROBE_HITS       5          // ...and boot when it reports a person this many frames in a row
+
+// ---------------------------------------------------------------- Diagnostics
+// Serial console and self-test (hal/console.cpp, hal/selftest.cpp), tagged log lines (hal/diag.cpp).
+#define DIAG_RING_BYTES          8192   // tagged log lines waiting for the USB port
+#define CONSOLE_LINE_MAX         96     // longest console command
+#define CONSOLE_PERIOD_MS        20     // console task period
+#define SENSORS_WATCH_MIN_MS     100    // shortest period of `sensors watch`
+#define CONSOLE_DRIVE_MAX_MS     2000   // longest `drive` from the console
+#define SELFTEST_TOUCH_WAIT_MS   5000   // self-test waits this long for a touch on each pad
+#define SELFTEST_CLAP_WAIT_MS    5000   // ...and for a clap
+#define SELFTEST_DISPLAY_MS      5000   // the test pattern stays on the screen this long
+#define SELFTEST_SERVO_SWING_DEG 10     // each servo moves this far around its centre
+#define SELFTEST_SERVO_STEP_MS   350
+#define SELFTEST_MOTOR_DUTY      0.20f  // logical duty of the wheel test (MOTOR_MIN_DUTY applies)
+#define SELFTEST_MOTOR_MS        300    // each wheel, each direction
+#define SELFTEST_PAUSE_WAIT_MS   1500   // how long the self-test waits for the brain to pause
 
 // ---------------------------------------------------------------- Limits
 #define MAX_PRANKS         24

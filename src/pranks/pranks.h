@@ -300,6 +300,9 @@ class EchoPrank final : public Prank {
   uint32_t lastClapAt_ = 0, firstClapAt_ = 0, loudSince_ = 0, lastLoudAt_ = 0;
   bool     hadClap_ = false, hadLoud_ = false, loudTracking_ = false, mocking_ = false;
   uint8_t  claps_ = 0, toSend_ = 0;
+  bool     spike_ = false;       // a loud burst is being watched: clap or shout?
+  uint32_t spikeAt_ = 0;
+  uint16_t prevEnv_ = 0;         // envelope one tick ago
 };
 
 // ---------------------------------------------------------------- mimic
@@ -322,7 +325,7 @@ class MimicPrank final : public Prank {
   Timer    end_, yap_, t_;
   uint32_t silentAt_ = 0;
   uint32_t episodeAt_ = 0;       // when the current mocking episode began
-  uint32_t quietAt_ = 0;         // last moment our own sound was playing
+  uint32_t quietAt_ = 0;         // last moment our own sound or jaw was running
   bool     silentTracking_ = false;
   uint8_t  episodes_ = 0;
 };

@@ -72,6 +72,10 @@ struct IPower {
   virtual void requestDeepSleep(uint32_t wakeAfterMs) = 0;   // honoured by main after the brain tick
 };
 
+// Log sink for the brain: one finished line without the newline ("[BRAIN] state idle -> prank").
+// Must return at once (the robot queues the line, the host tests store it). Null = no logging.
+using LogFn = void (*)(const char* line);
+
 // Everything the brain and the pranks can touch.
 struct IRobot {
   IFace&   face;
@@ -80,6 +84,7 @@ struct IRobot {
   IComms&  comms;
   IStore&  store;
   IPower&  power;
+  LogFn    log = nullptr;
 };
 
 }  // namespace troll

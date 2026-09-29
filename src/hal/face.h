@@ -28,6 +28,11 @@ class Face : public IFace {
   // Renders one frame. Public so the web panel can request a PNG-ish dump later.
   void renderFrame(uint32_t now);
 
+  // Self-test: for `ms` the face is replaced by a test pattern (red, green, blue and yellow
+  // corners, a white frame, the text TEST), whatever the screen state is. Any task.
+  void testPattern(uint16_t ms);
+  bool ok() const { return gfx_ != nullptr && sprite_ != nullptr; }
+
  private:
   // Per-eye look, all in 0..1 or -1..1 logical units. Eased from "cur" to "target".
   struct EyeParams {
@@ -62,6 +67,7 @@ class Face : public IFace {
   void  drawBrow(const EyeParams& p, int cx, int eyeTop, int eyeW, bool leftEye);
   void  layoutCaption();
   void  drawCaption();
+  void  drawTestPattern();
 
   mutable portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
   Expression expr_ = Expression::Asleep, pendingExpr_ = Expression::Asleep;
@@ -85,6 +91,8 @@ class Face : public IFace {
   uint16_t   lookReqMs_ = 300;
   bool       lookDirty_ = false;
   uint8_t    textSeq_ = 0, textSeqSeen_ = 0;
+  bool       testOn_ = false;          // test pattern requested (under mux_)
+  uint32_t   testUntil_ = 0;
 
   // ---- animation state owned by the face task
   Expression drawExpr_ = Expression::Asleep;   // the expression being eased towards

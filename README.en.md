@@ -76,7 +76,7 @@ Without the modules from the last four rows the robot works but loses some of th
    pio device monitor
    ```
 
-4. Connect the modules one at a time in the order from [docs/en/first-boot.md](docs/en/first-boot.md). The connection tables are in [docs/en/wiring.md](docs/en/wiring.md). The wheels are connected last.
+4. Connect the modules one at a time in the order from [docs/en/first-boot.md](docs/en/first-boot.md). The connection tables are in [docs/en/wiring.md](docs/en/wiring.md). The wheels are connected last. After every module type `selftest` in the serial monitor: it tests the modules and says which wire to check. The commands are described in [docs/en/testing.md](docs/en/testing.md).
 5. Connect to the Wi-Fi network `TROLL-xxxx` and open `http://192.168.4.1`. The robot shows the network password on its screen and prints it in the log in the line `settings: device password`. The panel login is `troll`, the password is the same. Enter your home network in the settings.
 6. Calibrate the cliff sensors and the touch pads, check the servos and the direction of the motors.
 7. Choose the toxicity level and the quiet hours.
@@ -111,6 +111,7 @@ The tabs and the JSON API table are described in [docs/en/web-panel.md](docs/en/
 | [docs/en/pranks.md](docs/en/pranks.md) | Character, mood, prank choice, learning, every prank and reflex. |
 | [docs/en/web-panel.md](docs/en/web-panel.md) | Web panel, film mode, JSON API. |
 | [docs/en/troubleshooting.md](docs/en/troubleshooting.md) | Problems by module. |
+| [docs/en/testing.md](docs/en/testing.md) | Host tests, the console on the USB port, the self-test, log tags, bring-up module by module. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How the firmware is built. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Rules for code and new pranks. |
 | [TRADEMARKS.md](TRADEMARKS.md) | Rules for using the name and the character. |
