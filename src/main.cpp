@@ -171,6 +171,7 @@ static void timerWakeProbe() {
 
 void setup() {
   Serial.begin(115200);
+  Serial.setDebugOutput(true);   // route log_i/log_w/log_e to the native USB port
   delay(300);   // USB CDC needs a moment
   log_i("Troll Bot fw %s", TROLL_FW_VERSION);
 
