@@ -1,0 +1,185 @@
+#pragma once
+// Troll Bot — hardware configuration for ESP32-S3-DevKitC-1 N16R8.
+// Every pin and every tunable constant lives here. Modules never hard-code numbers.
+//
+// Pin budget notes (S3 N16R8):
+//   GPIO 26..37  taken by flash / octal PSRAM — never use.
+//   GPIO 0, 3, 45, 46 are strapping pins — only GPIO 0 is used, as a plain input (BOOT button).
+//   GPIO 19, 20 native USB (serial console) — keep free.
+//   GPIO 43, 44 UART0 — keep free.
+//   GPIO 1..10 ADC1 + touch, GPIO 11..14 ADC2 + touch. ADC2 is unusable while Wi-Fi is on,
+//   so every analog input sits on ADC1 (1..10).
+
+// ---------------------------------------------------------------- I2C bus
+// IMU, ToF and the PCA9685 servo driver share one bus.
+#define PIN_I2C_SDA        8
+#define PIN_I2C_SCL        9
+#define I2C_FREQ_HZ        400000
+#define I2C_ADDR_MPU6050   0x68
+#define I2C_ADDR_PCA9685   0x40
+#define I2C_ADDR_VL53L0X   0x29
+
+// ---------------------------------------------------------------- Display 128x128 SPI
+// Default panel: 1.44" ST7735S (128x128). Build with -DTROLL_PANEL_SSD1351 for the 1.5" OLED.
+// Backlight pin is tied to 3V3 on the module; "screen off" is drawn black.
+#define PIN_TFT_SCK        40
+#define PIN_TFT_MOSI       41
+#define PIN_TFT_CS         42
+#define PIN_TFT_DC         39
+#define PIN_TFT_RST        38
+#define TFT_W              128
+#define TFT_H              128
+#define TFT_SPI_HZ         40000000   // drop to 27000000 if the picture tears
+#define TFT_ROTATION       0
+#define FACE_FPS           30
+
+// ---------------------------------------------------------------- Motors: 2x N20 via DRV8833
+// IN/IN mode, slow-decay (brake) PWM for good low-speed torque.
+#define PIN_MOT_AIN1       15   // left motor
+#define PIN_MOT_AIN2       16
+#define PIN_MOT_BIN1       17   // right motor
+#define PIN_MOT_BIN2       18
+#define MOTOR_PWM_HZ       20000
+#define MOTOR_PWM_BITS     8
+#define MOTOR_LEFT_INVERT  0    // flip if the robot drives backwards
+#define MOTOR_RIGHT_INVERT 0
+#define MOTOR_MIN_DUTY     70   // below this an N20 just hums
+#define MOTOR_MAX_DUTY     255
+#define MOTION_CM_PER_S    12.0f   // straight-line speed at duty 1.0, used for time-based moves
+#define MOTION_DEG_PER_S   180.0f  // spin rate at duty 1.0 (only a fallback, turns use the gyro)
+
+// ---------------------------------------------------------------- Cliff sensors: 3x TCRT5000 (A0)
+// Facing down at the front-left, front-right and rear. More reflection = lower reading,
+// void under the sensor = high reading. Thresholds auto-calibrate at boot (robot on the table).
+#define PIN_CLIFF_FL       4
+#define PIN_CLIFF_FR       5
+#define PIN_CLIFF_REAR     6
+#define CLIFF_COUNT        3
+#define CLIFF_MARGIN_PCT   35     // edge = baseline + baseline*margin%  (auto-calibration)
+#define CLIFF_MIN_DELTA    300    // ...and at least this many ADC counts above baseline
+#define CLIFF_DEBOUNCE_MS  20
+
+// ---------------------------------------------------------------- Microphone MAX4466 (analog)
+#define PIN_MIC            7
+#define MIC_BURST_SAMPLES  16      // samples per 10 ms burst → peak-to-peak envelope
+#define MIC_CLAP_THRESHOLD 900     // envelope spike (ADC counts) for a clap
+#define MIC_LOUD_THRESHOLD 600     // sustained envelope for shouting
+#define MIC_TALK_THRESHOLD 250     // sustained envelope for talking
+#define MIC_QUIET_MS       3000
+
+// ---------------------------------------------------------------- Battery
+// 1S LiPo through a 100k/100k divider into ADC1.
+#define PIN_VBAT           1
+#define VBAT_DIVIDER       2.0f
+#define VBAT_FULL          4.15f
+#define VBAT_EMPTY         3.30f
+#define VBAT_LOW           3.50f
+#define VBAT_CRITICAL      3.35f
+#define VBAT_CHARGING      4.25f   // above this the charger is connected
+
+// ---------------------------------------------------------------- Touch pads (built-in touch T10..T12)
+// Copper tape under the shell. On the S3 the raw value INCREASES when touched.
+#define PIN_TOUCH_HEAD     10
+#define PIN_TOUCH_BACK     11
+#define PIN_TOUCH_NOSE     12
+#define TOUCH_COUNT        3
+#define TOUCH_THRESHOLD_PCT 130    // touched = raw > baseline * pct / 100
+#define TOUCH_DEBOUNCE_MS  40
+#define TOUCH_LONG_MS      3000    // "you have been petting me too long"
+#define TOUCH_BASELINE_TAU_MS 5000 // slow drift tracking while not touched
+
+// ---------------------------------------------------------------- Buzzer (passive, via NPN)
+#define PIN_BUZZER         2
+
+// ---------------------------------------------------------------- Speaker: MAX98357A on I2S
+#define PIN_I2S_BCLK       13
+#define PIN_I2S_LRC        14
+#define PIN_I2S_DOUT       48
+#define AUDIO_SAMPLE_RATE  16000
+#define AUDIO_DIR          "/sounds"   // LittleFS folder with 16 kHz mono 16-bit WAVs
+
+// ---------------------------------------------------------------- Radar LD2410C on UART1
+#define PIN_RADAR_RX       21   // ESP RX  <- radar TX
+#define PIN_RADAR_TX       47   // ESP TX  -> radar RX
+#define RADAR_BAUD         256000
+#define RADAR_TIMEOUT_MS   2000   // no frames for this long = radar absent / owner unknown
+#define OWNER_NEAR_CM      120
+#define OWNER_FAR_CM       250
+#define OWNER_LEFT_MS      15000  // no target for this long = owner left
+
+// ---------------------------------------------------------------- ToF VL53L0X (front)
+#define TOF_NONE_MM        8190
+#define TOF_OBJECT_MM      110    // something right in front of the paw
+#define TOF_LEAN_IN_MM     150    // owner's face close to the robot
+#define TOF_HAND_MM        200    // a hand approaching
+
+// ---------------------------------------------------------------- Fake power button
+// The devkit BOOT button. Only sampled after boot, so it cannot interfere with flashing.
+#define PIN_FAKE_BUTTON    0
+#define BUTTON_LONG_MS     1500
+
+// ---------------------------------------------------------------- Servos on PCA9685 (50 Hz)
+#define SRV_HEAD           0    // pan, 0 = straight ahead
+#define SRV_PAW            1    // front-right paw that pushes things off the desk
+#define SRV_JAW            2
+#define SRV_EAR_L          3
+#define SRV_EAR_R          4
+#define SRV_TAIL           5
+#define SERVO_COUNT        6
+#define SERVO_PWM_HZ       50
+#define SERVO_MIN_US       500
+#define SERVO_MAX_US       2500
+// Mechanical limits, degrees. Tune to your build.
+#define SRV_HEAD_CENTER    90
+#define SRV_HEAD_RANGE     70     // ± from center
+#define SRV_PAW_RETRACTED  20
+#define SRV_PAW_EXTENDED   150
+#define SRV_JAW_CLOSED     80
+#define SRV_JAW_OPEN       130
+#define SRV_EAR_DOWN       40
+#define SRV_EAR_UP         130
+#define SRV_TAIL_CENTER    90
+#define SRV_TAIL_RANGE     50
+#define SERVO_RELAX_AFTER_MS 4000 // detach idle servos to stop the buzz and save power
+
+// ---------------------------------------------------------------- IMU thresholds
+#define IMU_FREEFALL_G     0.35f
+#define IMU_FREEFALL_MS    60
+#define IMU_SHAKE_ENERGY   4.0f
+#define IMU_SHAKE_DECAY    0.92f
+#define IMU_FLIP_ENTER_Z   -0.70f
+#define IMU_FLIP_EXIT_Z    -0.40f
+#define IMU_BUMP_G         1.8f
+#define IMU_STILL_GYRO_DPS 1.5f   // below this the robot is "still" (gyro bias tracking)
+#define IMU_GYRO_CAL_SAMPLES 200
+
+// ---------------------------------------------------------------- Task layout (FreeRTOS)
+#define TASK_SENSORS_HZ    100
+#define TASK_MOTION_HZ     50
+#define TASK_BRAIN_HZ      50
+#define TASK_SENSORS_STACK 6144
+#define TASK_MOTION_STACK  4096
+#define TASK_FACE_STACK    8192
+#define TASK_BRAIN_STACK   8192
+#define TASK_AUDIO_STACK   6144
+#define TASK_COMMS_STACK   12288
+#define TASK_PRIO_SENSORS  4
+#define TASK_PRIO_MOTION   3
+#define TASK_PRIO_BRAIN    2
+#define TASK_PRIO_FACE     1
+#define TASK_PRIO_AUDIO    1
+#define TASK_PRIO_COMMS    1
+#define CORE_REALTIME      1   // sensors, motion, brain, face
+#define CORE_NETWORK       0   // audio, comms, Wi-Fi, BLE
+
+// ---------------------------------------------------------------- Limits
+#define MAX_PRANKS         24
+#define EVENT_QUEUE_LEN    32
+#define COMMAND_QUEUE_LEN  8
+#define TELEGRAM_QUEUE_LEN 4
+
+// ---------------------------------------------------------------- Identity
+#define DEFAULT_HOSTNAME   "troll"
+#define AP_SSID_PREFIX     "TROLL-"
+#define AP_PASSWORD        "trolltroll"
+#define BLE_DEVICE_NAME    "Logitech K380"   // what the owner sees in the Bluetooth list
