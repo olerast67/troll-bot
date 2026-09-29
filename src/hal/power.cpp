@@ -1,6 +1,7 @@
 // Troll Bot — deep sleep with wake on the head touch pad or a timer. Implements IPower.
 #include "power.h"
 #include <esp_sleep.h>
+#include <driver/gpio.h>
 #include "touch.h"
 
 namespace troll {
@@ -44,6 +45,14 @@ uint32_t headBaseline() {
 }  // namespace
 
 void Power::begin() {
+  // Modules were unpowered during deep sleep: release the hold and switch the rails on before
+  // anybody talks to a sensor.
+  gpio_deep_sleep_hold_dis();
+  gpio_hold_dis((gpio_num_t)PIN_PERIPH_EN);
+  pinMode(PIN_PERIPH_EN, OUTPUT);
+  digitalWrite(PIN_PERIPH_EN, HIGH);
+  delay(PERIPH_POWER_UP_MS);
+
   const esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
   wokeByTouch_ = cause == ESP_SLEEP_WAKEUP_TOUCHPAD;
   wokeByTimer_ = cause == ESP_SLEEP_WAKEUP_TIMER;
@@ -83,6 +92,10 @@ void Power::enterDeepSleep() {
         (unsigned)delta, (unsigned)pct, (unsigned)(ms / 1000));
   Serial.flush();
   delay(20);
+  // Cut the power of every module and keep the line low for the whole sleep.
+  digitalWrite(PIN_PERIPH_EN, LOW);
+  gpio_hold_en((gpio_num_t)PIN_PERIPH_EN);
+  gpio_deep_sleep_hold_en();
   esp_deep_sleep_start();
   // not reached
   for (;;) delay(1000);

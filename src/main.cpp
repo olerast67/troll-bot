@@ -175,6 +175,7 @@ void setup() {
   delay(300);   // USB CDC needs a moment
   log_i("Troll Bot fw %s", TROLL_FW_VERSION);
 
+  power.begin();   // switches the module rails on, must come before any bus is used
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, I2C_FREQ_HZ);
   if (!LittleFS.begin(true)) log_e("LittleFS mount failed — no wav sounds");
 
@@ -184,7 +185,6 @@ void setup() {
   events.begin();
   commands.begin();
   telemetryShare.begin();
-  power.begin();
   const bool byTimer = power.wokeByTimer();
   if (byTimer) timerWakeProbe();   // does not return when the robot goes back to sleep
 

@@ -233,6 +233,28 @@ Pulse frequency 50 Hz, pulse length 500-2500 us. After 4 seconds without movemen
 
 Tune the limits to your mechanics before the first paw swing. The procedure is in [first-boot.md](first-boot.md).
 
+## Switching modules off in deep sleep
+
+In deep sleep the controller draws microamps, while modules without a switch keep running. The radar, the rangefinder, the LEDs of the cliff sensors and the display backlight together draw tens of milliamps and drain the battery in a few days. The firmware cuts the power of the modules with a signal on GPIO 3.
+
+| Signal | Level | When |
+|---|---|---|
+| `PIN_PERIPH_EN`, GPIO 3 | High | The robot is running, modules are powered. |
+| `PIN_PERIPH_EN`, GPIO 3 | Low | Deep sleep and reset, modules are unpowered. |
+
+You need two high-side load switches with an active-high enable input. One wire from GPIO 3 drives both.
+
+| Switch | What it feeds | Current |
+|---|---|---|
+| 5 V rail switch | PCA9685 and servos, DRV8833, MAX98357A, LD2410C | 3 A or more |
+| 3.3 V rail switch | MPU6050, VL53L0X, TCRT5000, MAX4466, display | 0.3 A or more |
+
+The ESP32-S3 board is powered past the switches: from the boost converter through the Schottky diode to the 5V pin. Put a 100 k resistor between GPIO 3 and ground. It keeps the switches closed while the controller is in reset.
+
+After the rails come up the firmware waits 150 ms and only then talks to the modules. The time is set by `PERIPH_POWER_UP_MS` in `src/config.h`.
+
+Without the switches the robot works as before: GPIO 3 stays unconnected and the modules are always powered. Deep sleep in such a build saves only the controller's own current.
+
 ## Unconnected inputs
 
 An analog input without a signal gives random readings. Firmware version 0.1.0 takes them for events. If a module is missing, connect its input to ground with a jumper.
@@ -252,7 +274,7 @@ You need the jumper on GPIO 1 until the divider is soldered. Remove it before yo
 | GPIO 26-37 | Flash and PSRAM of the N16R8 module. |
 | GPIO 19 and 20 | Native USB: flashing and log. |
 | GPIO 43 and 44 | UART0. |
-| GPIO 3, 45, 46 | Strapping pins that select the boot mode of the chip. |
+| GPIO 45, 46 | Strapping pins that select the boot mode of the chip. GPIO 3 from the same group carries the `PIN_PERIPH_EN` signal. |
 | GPIO 0 | Also selects the boot mode. Used by the BOOT button. |
 
 Analog inputs GPIO 11-14 belong to ADC2 and do not work while Wi-Fi is on. All analog sensors of the robot are on GPIO 1-10.

@@ -59,6 +59,9 @@ Servos and motors draw a high current at start. The USB connector and the 5V pin
 | Electrolytic capacitor, 220 uF | 1 | At the VM pin of the DRV8833. Optional. | |
 | Schottky diode, SS34 or similar | 1 | Sits between the 5 V rail and the 5V pin of the board. With it you can connect USB while the battery is on. | |
 | 100 kOhm resistor | 2 | Battery voltage divider for GPIO 1. | Two identical resistors. |
+| High-side load switch for 5 V, 3 A or more, active-high enable | 1 | Cuts the 5 V rail in deep sleep. Optional. | The enable input works from 3.3 V. |
+| High-side load switch for 3.3 V, 0.3 A or more | 1 | Cuts the sensors and the display in deep sleep. Optional. | Same. |
+| 100 k resistor | 1 | Pull-down on GPIO 3. | |
 | Slide switch | 1 | Hidden power switch. | Rated for 3 A or more. |
 
 The hidden switch sits in the battery line and is placed on the bottom of the robot. The button on top is fake: the `no_off` prank is built on it.

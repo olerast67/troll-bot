@@ -4,7 +4,8 @@
 //
 // Pin budget notes (S3 N16R8):
 //   GPIO 26..37  taken by flash / octal PSRAM — never use.
-//   GPIO 0, 3, 45, 46 are strapping pins — only GPIO 0 is used, as a plain input (BOOT button).
+//   GPIO 0, 3, 45, 46 are strapping pins — GPIO 0 is a plain input (BOOT button), GPIO 3 is the
+//   peripheral power enable with a pull-down.
 //   GPIO 19, 20 native USB (serial console) — keep free.
 //   GPIO 43, 44 UART0 — keep free.
 //   GPIO 1..10 ADC1 + touch, GPIO 11..14 ADC2 + touch. ADC2 is unusable while Wi-Fi is on,
@@ -186,6 +187,13 @@
 #define CORE_NETWORK       0   // audio, comms, Wi-Fi, BLE
 
 // ---------------------------------------------------------------- Deep sleep
+// Peripheral power switch. One GPIO drives the load switches that feed every module (the 5 V
+// rail of servos, motors, amplifier and radar, and the 3.3 V rail of sensors and display).
+// High = modules powered. In deep sleep the pin is held low, so only the ESP32-S3 module and
+// the converters draw current. A 100 k pull-down on the line keeps the modules off while the
+// chip is in reset. GPIO 3 is a strapping pin (JTAG source); the pull-down is its safe level.
+#define PIN_PERIPH_EN               3
+#define PERIPH_POWER_UP_MS          150        // modules need this long after the rail comes up
 #define DEEP_SLEEP_WAKE_MS          600000u    // owner away: look around every 10 min
 #define DEEP_SLEEP_WAKE_CRITICAL_MS 3600000u   // empty battery: look for the charger every hour
 #define DEEP_SLEEP_PARK_MAX_MS      12000      // main waits this long for the goodbye sound / Telegram
