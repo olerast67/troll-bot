@@ -6,6 +6,10 @@ Troll Bot is a desk robot that annoys its owner. It pushes things off the desk, 
 
 ![ESP32-S3](https://img.shields.io/badge/platform-ESP32--S3-blue) ![PlatformIO](https://img.shields.io/badge/build-PlatformIO-orange) [![GPL-3.0](https://img.shields.io/badge/firmware-GPL--3.0-green)](LICENSE) [![CERN-OHL-S-2.0](https://img.shields.io/badge/hardware-CERN--OHL--S--2.0-green)](hardware/LICENSE)
 
+![Robot concept: pushing a mug off the desk edge](docs/images/concept.jpg)
+
+The picture is AI-generated from the description in the firmware, the robot itself is not built yet. The enclosure will differ: it comes after the breadboard build.
+
 ## Status
 
 | Part of the project | State |
@@ -36,6 +40,12 @@ The robot stands on the desk and watches the owner. It has four mood scales: bor
 | `fake_notif` | Plays a phone notification sound in silence. | Speaker or buzzer |
 | `sneak` | While the owner is away, moves to another place, turns to the owner's chair and freezes. | Wheels, cliff sensors |
 | `no_off` | Refuses to switch off from the fake button in three different ways. | BOOT button |
+
+The face is drawn on a 128x128 screen and has 18 expressions. Twelve of them are on the sheet below.
+
+![Face expressions](docs/images/faces.jpg)
+
+The sheet is AI-generated from the list of expressions in the firmware. On the real screen the eyes are drawn by code and look simpler.
 
 Besides pranks there are reflexes: the robot answers petting, shaking, lifting, a fall, a flip, a shout and a clap. The pranks step by step and the reflex table are in [docs/en/pranks.md](docs/en/pranks.md).
 
