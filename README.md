@@ -122,6 +122,7 @@
 | [docs/web-panel.md](docs/web-panel.md) | Веб-панель, режим съёмки, JSON API. |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Неполадки по модулям. |
 | [docs/testing.md](docs/testing.md) | Тесты на компьютере, консоль в порту USB, самопроверка, метки лога, наладка по модулям. |
+| [ROADMAP.md](ROADMAP.md) | Дорожная карта по версиям и порядок работы через GitHub: задачи, ветки, pull request, релизы. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Устройство прошивки, на английском. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Правила для кода и новых проказ, на английском. |
 | [TRADEMARKS.md](TRADEMARKS.md) | Правила использования имени и персонажа. |

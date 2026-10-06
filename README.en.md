@@ -122,6 +122,7 @@ The tabs and the JSON API table are described in [docs/en/web-panel.md](docs/en/
 | [docs/en/web-panel.md](docs/en/web-panel.md) | Web panel, film mode, JSON API. |
 | [docs/en/troubleshooting.md](docs/en/troubleshooting.md) | Problems by module. |
 | [docs/en/testing.md](docs/en/testing.md) | Host tests, the console on the USB port, the self-test, log tags, bring-up module by module. |
+| [ROADMAP.md](ROADMAP.md) | Roadmap by version and the GitHub workflow: issues, branches, pull requests, releases (Russian). |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How the firmware is built. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Rules for code and new pranks. |
 | [TRADEMARKS.md](TRADEMARKS.md) | Rules for using the name and the character. |
