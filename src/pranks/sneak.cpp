@@ -3,6 +3,8 @@
 // owner's chair and freezes with an innocent face. It has been here the whole time.
 #include "pranks/pranks.h"
 
+#if HAS_WHEELS   // the chassis pranks exist only on the Full robot
+
 namespace troll {
 
 namespace {
@@ -97,3 +99,5 @@ void SneakPrank::abort(Ctx& c) {
 }
 
 }  // namespace troll
+
+#endif  // HAS_WHEELS

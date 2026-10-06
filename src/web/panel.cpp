@@ -46,7 +46,11 @@ constexpr const char* MASK             = "***";
 constexpr const char* AUTH_REALM       = "Troll Bot";
 constexpr const char* CSRF_HEADER      = "X-Troll";
 constexpr const char* MSG_UPDATING     = "Идёт обновление, робот стоит на месте";
+#if HAS_WHEELS
 constexpr const char* MSG_WHEELS_OFF   = "Колёса выключены в настройках";
+#else
+constexpr const char* MSG_WHEELS_OFF   = "У версии Lite нет колёс";
+#endif
 constexpr const char* MSG_NO_SELFTEST  = "Самопроверка недоступна";
 
 // Result of the last calibration asked from the panel (it runs later, on the comms task):
@@ -199,6 +203,7 @@ void settingsToJson(const Settings& s, JsonDocument& d) {
   d["soundEnabled"]      = s.soundEnabled;
   d["volume"]            = s.volume;
   d["wheelsEnabled"]     = s.wheelsEnabled;
+  d["packNewYear"]       = s.packNewYear;
   d["filmMode"]          = s.filmMode;
   d["honeymoonMin"]      = s.honeymoonMin;
   d["sleepAfterMin"]     = s.sleepAfterMin;
@@ -210,6 +215,7 @@ void settingsToJson(const Settings& s, JsonDocument& d) {
   d["hostname"]          = s.hostname;
   d["wifiSsid"]          = s.wifiSsid;
   d["wifiPass"]          = s.wifiPass[0] ? MASK : "";
+  d["variant"]           = TROLL_VARIANT_NAME;
 }
 }  // namespace
 
@@ -285,6 +291,8 @@ void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, Audio
     d["honeymoon"]    = t->honeymoon;
     d["filmMode"]     = cfg_->filmMode;
     d["toxicity"]     = cfg_->toxicity;
+    d["variant"]      = TROLL_VARIANT_NAME;
+    d["packNewYear"]  = cfg_->packNewYear;
     JsonArray pr = d["pranks"].to<JsonArray>();
     const uint8_t n = t->prankCount < 24 ? t->prankCount : 24;
     for (uint8_t i = 0; i < n; i++) {
@@ -379,7 +387,12 @@ void WebPanel::begin(Settings& cfg, SensorHub& sensors, WifiManager& wifi, Audio
     takeInt(d["quietTo"], c.quietTo, 0, 23);
     takeBool(d["soundEnabled"], c.soundEnabled);
     if (d["volume"].is<float>()) c.volume = clampf(d["volume"].as<float>(), 0.f, 1.f);
+#if HAS_WHEELS
     takeBool(d["wheelsEnabled"], c.wheelsEnabled);
+#else
+    c.wheelsEnabled = false;                   // Lite: there is nothing to switch on
+#endif
+    takeBool(d["packNewYear"], c.packNewYear);
     takeBool(d["filmMode"], c.filmMode);
     takeInt(d["honeymoonMin"], c.honeymoonMin, 0, 600);
     takeInt(d["sleepAfterMin"], c.sleepAfterMin, 1, 1440);

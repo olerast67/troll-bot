@@ -2,26 +2,26 @@
 
 [Русская версия](../testing.md)
 
-The firmware has three ways to check itself. The host tests run the brain and all 13 pranks without a board. The console on the USB port takes commands and answers with tagged lines. The self-test goes through the modules of the robot one by one and prints one line per module.
+The firmware has three ways to check itself. The host tests run the brain and all pranks without a board, separately for the Full and the Lite version. The console on the USB port takes commands and answers with tagged lines. The self-test goes through the modules of the robot one by one and prints one line per module.
 
 The firmware has not run on an assembled robot yet. The host tests pass and the firmware for the board builds without errors. The console and the self-test are written from the driver code and have not been tried on hardware.
 
 ## Host tests
 
-The brain and the pranks contain no Arduino calls. PlatformIO builds them with the compiler of the computer in the `native` environment. On Windows you need MinGW-w64, and the folder with `g++.exe` has to be in `PATH`.
+The brain and the pranks contain no Arduino calls. PlatformIO builds them with the compiler of the computer in two environments: `native` builds the code as for the Full version, `native_lite` as for the Lite version with the flag `TROLL_LITE=1`. On Windows you need MinGW-w64, and the folder with `g++.exe` has to be in `PATH`.
 
 ```
-pio test -e native
-pio test -e native -f test_pranks
+pio test -e native -e native_lite
+pio test -e native_lite -f test_pranks
 pio test -e native -v
 ```
 
-The first command runs both suites. The second runs one suite. The third prints every test on its own line.
+The first command runs both suites for both versions. The second runs one suite for one version. The third prints every test on its own line.
 
-| Suite | Tests | What it checks |
-|---|---|---|
-| `test_brain` | 35 | The brain with recording stubs for the body: scheduling, learning, reflexes, battery, sleep, commands, pause, log lines. |
-| `test_pranks` | 56 | All 13 pranks on a model of the robot. |
+| Suite | Tests in Full | Tests in Lite | What it checks |
+|---|---|---|---|
+| `test_brain` | 35 | 35 | The brain with recording stubs for the body: scheduling, learning, reflexes, battery, sleep, commands, pause, log lines. |
+| `test_pranks` | 69 | 56 | All pranks on a model of the robot: 17 in Full, 14 in Lite. The tests of the driving pranks are built only in Full, the tests of the Lite branches of `dodge` and `phone_vib` only in Lite. |
 
 The model of the robot is in `test/common/sim_robot.h`. Its time moves in steps of 20 ms, the period of the brain task.
 
@@ -169,7 +169,7 @@ The report starts with the line `[SELFTEST] START` and ends with the line `[SELF
 
 The corners of the test pattern: red top left, green top right, blue bottom left, yellow bottom right.
 
-The robot counts as lifted when all three edge sensors are calibrated and see nothing under them. Without that `selftest motors` does not turn the wheels.
+In Full the robot counts as lifted when all three edge sensors are calibrated and see nothing under them. Without that `selftest motors` does not turn the wheels. In Lite the MPU6050 detects a lift, and the `cliff` and `motors` items of the self-test answer `SKIP reason=lite`.
 
 ## Log tags
 

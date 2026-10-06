@@ -2,7 +2,9 @@
 
 [Русская версия](../pranks.md)
 
-The firmware has 13 pranks. This file describes how the robot picks a prank, what it does in each one and how it reacts to the owner.
+The firmware has 17 pranks in the Full version and 14 in the Lite version. This file describes how the robot picks a prank, what it does in each one and how it reacts to the owner.
+
+The Lite version stays in place: it has no wheels, cliff sensors, paw, jaw or tail. The pranks `cat_mug`, `edge_peek` and `sneak` are not part of the Lite firmware and the panel does not list them. The pranks `dodge` and `phone_vib` are built on the head and the ears in Lite; their steps are described below together with the Full steps. The other pranks are the same in both versions.
 
 The behaviour and the numbers are taken from the code in `src/core/brain.cpp` and `src/pranks/`. The firmware has not run on hardware yet, so the times and thresholds may change after the first trials.
 
@@ -59,7 +61,7 @@ The mood consists of four scales from 0 to 100. They are shown on the State tab.
 
 | Scale | Start | What raises it | What lowers it | What it affects |
 |---|---|---|---|---|
-| Boredom | 20 | 0.15 per second while the owner is present and does not touch the robot. 0.05 per second while the owner is away. | 30 at the start of a prank. 10 on each touch. | Shortens the wait before a prank. Raises the chance of nine pranks out of thirteen. Above 85 the face becomes sleepy. |
+| Boredom | 20 | 0.15 per second while the owner is present and does not touch the robot. 0.05 per second while the owner is away. | 30 at the start of a prank. 10 on each touch. | Shortens the wait before a prank. Raises the chance of most pranks. Above 85 the face becomes sleepy. |
 | Grudge | 0 | 20 for a shake, 15 for a lift, 10 for a bump, 10 for being put down on the desk, 5 for a press of the fake button. | 0.02 per second. 2 for each pat on the head. | Raises the chance of `cat_mug`, `play_dead`, `stare`. Above 50 the robot bites on a long pat. |
 | Boldness | 50 | 8 for a prank with a reaction. 2 for a shout of the owner. | 5 for a prank without a reaction. 3 for a shout while the robot is offended. | In version 0.1.0 it is only shown in the panel. It does not affect the choice of pranks. |
 | Fatigue | 0 | 25 after a driving prank. 10 after a noisy prank without driving. | 0.1 per second. | Lengthens the wait before a prank. Lowers the chance of driving pranks. |
@@ -102,7 +104,8 @@ Pranks that are blocked by something right now are removed from the list.
 | Condition | When the prank drops out |
 |---|---|
 | Level | The toxicity level in the settings is lower than the level of the prank. |
-| Wheels | The prank needs wheels, and the wheels checkbox («Колёса») is cleared. |
+| Wheels | The prank needs wheels, and the wheels checkbox («Колёса») is cleared. Lite has no checkbox, and no prank that needs wheels is in its firmware. |
+| Pack | The `gift` prank needs the checkbox «Новогодний набор» (New Year pack). |
 | Owner | The prank needs the owner, and the owner is not present. The `sneak` prank needs the opposite. |
 | Quiet hours | The prank is noisy, and quiet hours are on now. |
 | Cooldown | Less than the cooldown of this prank has passed since its last run. |
@@ -140,7 +143,7 @@ These events count as a reaction.
 | Event | Source |
 |---|---|
 | Touch on the head, back or nose, including release | Touch pads. |
-| Shake, lift, bump | MPU6050 and cliff sensors. |
+| Shake, lift, bump | MPU6050 and cliff sensors. In Lite a lift comes from the MPU6050 only. |
 | Shout, clap | Microphone. |
 | The owner leaned towards the robot | Rangefinder. |
 | Press of the fake button | BOOT button. |
@@ -153,21 +156,27 @@ The weights and run counters are stored in the memory of the robot and survive a
 
 ## Prank list
 
-| Name | Title in the panel | Level | Needs | Noisy | Cooldown | Reaction window |
-|---|---|---|---|---|---|---|
-| `cat_mug` | «Кот и кружка» (cat and mug) | 2 | Wheels, cliff sensors, rangefinder, paw | Yes | 40 minutes | 30 seconds |
-| `smoke_det` | «Датчик дыма» (smoke detector) | 1 | Buzzer | Yes | 1 hour | 26 minutes |
-| `near_rhythm` | «Почти ритм» (almost a rhythm) | 1 | Buzzer | Yes | 1 hour | 13 minutes |
-| `phone_vib` | «Телефон жужжит» (phone buzzing) | 1 | Wheels | Yes | 20 minutes | 20 seconds |
-| `play_dead` | «Мёртвый» (dead) | 2 | Rangefinder or touch pads | Yes | 1 hour | 9 minutes |
-| `edge_peek` | «На краю» (on the edge) | 1 | Wheels, cliff sensors | No | 30 minutes | 40 seconds |
-| `stare` | «Пялится» (staring) | 1 | Head servo | No | 20 minutes | 2 minutes |
-| `dodge` | «Уворачивается» (dodging) | 1 | Wheels, rangefinder | Yes | 30 minutes | 5.5 minutes |
-| `echo` | «Эхо» (echo) | 1 | Microphone | Yes | 30 minutes | 5.5 minutes |
-| `mimic` | «Передразнивает» (mimicking) | 1 | Microphone, jaw | Yes | 30 minutes | 5.5 minutes |
-| `fake_notif` | «Уведомление» (notification) | 1 | Speaker or buzzer | Yes | 45 minutes | 10.5 minutes |
-| `sneak` | «Переехал» (moved) | 2 | Wheels, cliff sensors | No | 2 hours | 30 minutes |
-| `no_off` | «Не выключается» (does not switch off) | Any | BOOT button | Yes | None | 1 minute |
+| Name | Title in the panel | Version | Level | Needs | Noisy | Cooldown | Reaction window |
+|---|---|---|---|---|---|---|---|
+| `cat_mug` | «Кот и кружка» (cat and mug) | Full | 2 | Wheels, cliff sensors, rangefinder, paw | Yes | 40 minutes | 30 seconds |
+| `smoke_det` | «Датчик дыма» (smoke detector) | Both | 1 | Buzzer | Yes | 1 hour | 26 minutes |
+| `near_rhythm` | «Почти ритм» (almost a rhythm) | Both | 1 | Buzzer | Yes | 1 hour | 13 minutes |
+| `phone_vib` | «Телефон жужжит» (phone buzzing) | Both | 1 | Full: wheels. Lite: head, ears, buzzer | Yes | 20 minutes | 20 seconds |
+| `play_dead` | «Мёртвый» (dead) | Both | 2 | Rangefinder or touch pads | Yes | 1 hour | 9 minutes |
+| `edge_peek` | «На краю» (on the edge) | Full | 1 | Wheels, cliff sensors | No | 30 minutes | 40 seconds |
+| `stare` | «Пялится» (staring) | Both | 1 | Head servo | No | 20 minutes | 2 minutes |
+| `dodge` | «Уворачивается» (dodging) | Both | 1 | Rangefinder. Full: wheels. Lite: head, ears | Yes | 30 minutes | 5.5 minutes |
+| `echo` | «Эхо» (echo) | Both | 1 | Microphone | Yes | 30 minutes | 5.5 minutes |
+| `mimic` | «Передразнивает» (mimicking) | Both | 1 | Microphone, jaw | Yes | 30 minutes | 5.5 minutes |
+| `fake_notif` | «Уведомление» (notification) | Both | 1 | Speaker or buzzer | Yes | 45 minutes | 10.5 minutes |
+| `sneak` | «Переехал» (moved) | Full | 2 | Wheels, cliff sensors | No | 2 hours | 30 minutes |
+| `no_off` | «Не выключается» (does not switch off) | Both | Any | BOOT button | Yes | None | 1 minute |
+| `clock` | «Ложная тревога» (false alarm) | Both | 1 | Screen, buzzer | Yes | 30 minutes | 1.5 minutes |
+| `whisper` | «Шепчет» (whispering) | Both | 1 | Speaker, rangefinder or touch pads | Yes | 40 minutes | 6 minutes |
+| `judge` | «Осуждает» (judging) | Both | 1 | Microphone, head servo | Yes | 30 minutes | 6 minutes |
+| `gift` | «Без подарков» (no presents) | Both | 1 | The New Year pack checkbox, clock over Wi-Fi, speaker | Yes | 30 minutes | 3 minutes |
+
+In Lite `mimic` flaps a jaw that is not there: the firmware writes nothing to the empty channel, the sound and the face remain.
 
 The firmware itself checks only the wheels and the presence of the owner. It does not check for the rangefinder, the microphone or the servos before a prank. Without the needed sensor the prank starts and ends with nothing.
 
@@ -212,7 +221,7 @@ In film mode the period is 1.5 seconds.
 
 ### phone_vib
 
-The prank imitates a phone on vibrate. The wheels jerk forward and backward, the direction changes every 30 ms.
+The prank imitates a phone on vibrate. In Full the wheels jerk forward and backward, the direction changes every 30 ms. In Lite the head and the ears shiver in 40 ms steps while the buzzer hums at 140 Hz for the length of the burst.
 
 1. Innocent face, gaze away from the owner.
 2. Two or three bursts of 0.3-0.6 seconds with pauses of 0.4-0.9 seconds.
@@ -253,7 +262,7 @@ In film mode the stare lasts 3 seconds.
 The prank is armed for 3-5 minutes. The face is neutral.
 
 1. Every 150 ms the robot compares the rangefinder readings.
-2. A hand is closer than 200 mm and came closer by more than 15 mm in one step: the robot backs off by 5 cm and turns by 22-38 degrees to a random side.
+2. A hand is closer than 200 mm and came closer by more than 15 mm in one step: in Full the robot backs off by 5 cm and turns by 22-38 degrees to a random side. In Lite the head jerks away from the owner's side in 0.12 seconds and the ears flatten; after 1.5 seconds the head and the ears come back in 0.5 seconds.
 3. Mocking face, the raspberry sound «пффф», the tail flicks.
 4. After 1.5 seconds the face is neutral. For 2.5 more seconds the robot does not react to the hand.
 5. The robot dodges the next time after the space in front of the rangefinder is empty beyond 250 mm.
@@ -317,6 +326,54 @@ The prank starts on a press of the fake power button and works at any toxicity l
 The press that starts the prank counts as the first one. The robot skips repeated triggers of the button in the first 0.3 seconds. The robot waits 30 seconds for the next press. If there is none, the prank ends. A press during the two seconds of darkness moves straight to the third stage. A press during the third stage brings the beep closer. In film mode the third stage lasts 3 seconds.
 
 A long press of one and a half seconds starts the access point `TROLL-xxxx` and shows the device password on the screen.
+
+### clock
+
+The false alarm. The prank starts when the owner is within 250 cm by radar.
+
+1. The robot sits with a neutral face for 10-60 seconds.
+2. It looks at the owner with the scheming squint for 1.2 seconds.
+3. Large digits from 10 to 0 on the screen, one per second, each with a tick of the buzzer.
+4. At zero nothing happens for 2.5 seconds.
+5. The digits disappear, the face is innocent, the ears go up. After 3 seconds the face is neutral.
+
+In film mode the wait is 1 second and the count starts from 3.
+
+### whisper
+
+The robot mumbles at the edge of hearing and goes silent when the owner comes to make out the words. The prank starts in silence: the microphone hears no speech. It is a background prank.
+
+1. The speaker volume drops to 12 % for the whole prank.
+2. After 3-7 seconds the robot plays "bla-bla" with the jaw still. Between repeats 6-15 seconds pass.
+3. The owner leans in closer than 150 mm by the rangefinder, touches a pad or comes closer than 60 cm by radar: the sound stops, the face is innocent, the ears go up for 3.5 seconds.
+4. After 3-5 mumbles, and no later than 2-5 minutes, the prank ends and the volume returns to the setting.
+
+In film mode the pauses are 1.5 seconds and the prank lasts at most 40 seconds.
+
+### judge
+
+The owner talks for a long time: on the phone, to somebody in the room, to the robot. It is a background prank; it waits for a talker for up to 3-6 minutes.
+
+1. The robot counts speech by the microphone flag. A pause shorter than 2.5 seconds does not break the count, a longer one resets it.
+2. The speech reaches 20 seconds: the head turns to the owner in 1.8 seconds, the face is suspicious, the ears go back.
+3. The look holds for 4-8 seconds.
+4. A long sigh, the robot turns away with a bored face. There is no sigh during quiet hours.
+5. After 2.2 seconds the face is neutral.
+
+In film mode 3 seconds of speech are enough and the wait is at most 30 seconds.
+
+### gift
+
+A prank from the New Year pack. Without the checkbox «Новогодний набор» (New Year pack) in the settings it does not start. The robot counts the days to New Year by the clock it gets over Wi-Fi.
+
+1. Pleased face, a look at the owner, the caption «до Нового года N дн.» (N days to New Year) on the screen for 4 seconds. On the last day the caption counts hours, on the day itself it says «сегодня!» (today). Without a clock there is no caption.
+2. Neutral face for 20-90 seconds.
+3. Sleigh bells, the evil grin, the caption «подарков не будет» (there will be no presents), the tail wags. All together 3.5 seconds.
+4. Once or twice per prank. Then a neutral face.
+
+In film mode the wait is 2 seconds.
+
+The other parts of the pack: a red hat with a white trim above the eyes while the checkbox is on, and the sound `jingle` in the sound list on the filming tab.
 
 ## Reflexes
 

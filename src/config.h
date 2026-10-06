@@ -11,6 +11,30 @@
 //   GPIO 1..10 ADC1 + touch, GPIO 11..14 ADC2 + touch. ADC2 is unusable while Wi-Fi is on,
 //   so every analog input sits on ADC1 (1..10).
 
+// ---------------------------------------------------------------- build variant
+// One code base, two robots on the same board. Build with -DTROLL_LITE=1 for the Lite version
+// (no chassis: no wheels, no edge sensors, no paw, jaw or tail; head and two ears only).
+// Every module checks the HAS_* flags below, never TROLL_LITE itself, so a third variant is one
+// more block here and nothing else.
+#ifndef TROLL_LITE
+#define TROLL_LITE 0
+#endif
+#if TROLL_LITE
+#define TROLL_VARIANT_NAME "lite"
+#define HAS_WHEELS 0   // N20 motors + DRV8833, maneuvers, the wheel safety layer
+#define HAS_CLIFF  0   // TCRT5000 edge sensors; without them "lifted" comes from the IMU alone
+#define HAS_PAW    0   // servo channel SRV_PAW
+#define HAS_JAW    0   // servo channel SRV_JAW
+#define HAS_TAIL   0   // servo channel SRV_TAIL
+#else
+#define TROLL_VARIANT_NAME "full"
+#define HAS_WHEELS 1
+#define HAS_CLIFF  1
+#define HAS_PAW    1
+#define HAS_JAW    1
+#define HAS_TAIL   1
+#endif
+
 // ---------------------------------------------------------------- I2C bus
 // IMU, ToF and the PCA9685 servo driver share one bus.
 #define PIN_I2C_SDA        8
@@ -36,10 +60,13 @@
 
 // ---------------------------------------------------------------- Motors: 2x N20 via DRV8833
 // IN/IN mode, slow-decay (brake) PWM for good low-speed torque.
+// Lite: no motors. GPIO 15, 16, 17, 18 are free (any role: they are plain GPIO / ADC2).
+#if HAS_WHEELS
 #define PIN_MOT_AIN1       15   // left motor
 #define PIN_MOT_AIN2       16
 #define PIN_MOT_BIN1       17   // right motor
 #define PIN_MOT_BIN2       18
+#endif
 #define MOTOR_PWM_HZ       20000
 #define MOTOR_PWM_BITS     8
 #define MOTOR_LEFT_INVERT  0    // flip if the robot drives backwards
@@ -61,9 +88,13 @@
 //   FL / FR  at least CLIFF_SENSOR_LEAD_MM ahead of the wheel contact patch and
 //            CLIFF_SENSOR_OUTBOARD_MM outboard of the outer wheel face,
 //   REAR     at least CLIFF_SENSOR_LEAD_MM behind the caster contact point.
+// Lite: no edge sensors. GPIO 4, 5, 6 are free (ADC1 + touch capable). CLIFF_COUNT stays 3
+// because SensorSnapshot::cliff[] is shared by both variants; the fields read false.
+#if HAS_CLIFF
 #define PIN_CLIFF_FL       4
 #define PIN_CLIFF_FR       5
 #define PIN_CLIFF_REAR     6
+#endif
 #define CLIFF_COUNT        3
 #define CLIFF_MARGIN_PCT   35     // edge = baseline + baseline*margin%  (auto-calibration)
 #define CLIFF_MIN_DELTA    300    // ...and at least this many ADC counts above baseline
@@ -133,13 +164,17 @@
 #define BUTTON_LONG_MS     1500
 
 // ---------------------------------------------------------------- Servos on PCA9685 (50 Hz)
+// Six channels in both variants, so every gesture is written once. Lite populates only the
+// head and the two ears: channels 1, 2 and 5 of the PCA9685 stay empty, SRV_PRESENT() says so
+// and the motion task never writes them (a gesture that moves the paw simply has no paw).
 #define SRV_HEAD           0    // pan, 0 = straight ahead
-#define SRV_PAW            1    // front-right paw that pushes things off the desk
-#define SRV_JAW            2
+#define SRV_PAW            1    // front-right paw that pushes things off the desk (Full only)
+#define SRV_JAW            2    // (Full only)
 #define SRV_EAR_L          3
 #define SRV_EAR_R          4
-#define SRV_TAIL           5
+#define SRV_TAIL           5    // (Full only)
 #define SERVO_COUNT        6
+#define SRV_PRESENT(ch)    ((ch) == SRV_HEAD || (ch) == SRV_EAR_L || (ch) == SRV_EAR_R ||                             ((ch) == SRV_PAW && HAS_PAW) || ((ch) == SRV_JAW && HAS_JAW) ||                             ((ch) == SRV_TAIL && HAS_TAIL))
 #define SERVO_PWM_HZ       50
 #define SERVO_MIN_US       500
 #define SERVO_MAX_US       2500
@@ -166,6 +201,15 @@
 #define IMU_BUMP_G         1.8f
 #define IMU_STILL_GYRO_DPS 1.5f   // below this the robot is "still" (gyro bias tracking)
 #define IMU_GYRO_CAL_SAMPLES 200
+// Lift detection without edge sensors (Lite, hal/sensors.cpp): a jolt of |g| on a robot that
+// was still a moment ago, followed by motion or a tilt that lasts; put down = still again.
+// A robot carried perfectly level and perfectly smoothly is not seen as lifted (no edge sensor
+// can tell the difference either; a hand is never that steady in practice).
+#define IMU_LIFT_G              0.18f  // |g| deviation that opens a lift candidate
+#define IMU_LIFT_TILT_DEG       14.0f  // pitch or roll beyond this while moving = in a hand
+#define IMU_LIFT_CONFIRM_MS     350    // candidate must stay "not still" this long
+#define IMU_LIFT_CANCEL_MS      300    // candidate still again this long = it was a bump
+#define IMU_LIFT_PUTDOWN_MS     800    // lifted and resting upright this long = put down
 
 // ---------------------------------------------------------------- Task layout (FreeRTOS)
 #define TASK_SENSORS_HZ    100
@@ -219,6 +263,20 @@
 #define SELFTEST_MOTOR_DUTY      0.20f  // logical duty of the wheel test (MOTOR_MIN_DUTY applies)
 #define SELFTEST_MOTOR_MS        300    // each wheel, each direction
 #define SELFTEST_PAUSE_WAIT_MS   1500   // how long the self-test waits for the brain to pause
+
+// ---------------------------------------------------------------- Pranks (0.2: Lite set and the New Year pack)
+#define CLOCK_COUNT_FROM        10     // clock: the countdown starts here (film mode: 3)
+#define CLOCK_COUNT_FILM_FROM   3
+#define CLOCK_TICK_MS           1000
+#define WHISPER_VOLUME          0.12f  // whisper: speaker volume of the mumbling, 0..1
+#define WHISPER_MUMBLES_MIN     3
+#define WHISPER_MUMBLES_MAX     5
+#define JUDGE_TALK_MS           20000  // judge: the owner has been talking this long (film: 3 s)
+#define JUDGE_TALK_FILM_MS      3000
+#define JUDGE_SILENCE_RESET_MS  2500   // a pause in the talk longer than this restarts the count
+#define GIFT_CAPTION_MS         4000   // gift: the countdown caption stays this long
+#define PHONE_VIB_JITTER_MS     40     // Lite phone_vib: head / ear jitter period
+#define PHONE_VIB_BUZZ_HZ       140    // ...and the buzzer "vibration" tone
 
 // ---------------------------------------------------------------- Limits
 #define MAX_PRANKS         24

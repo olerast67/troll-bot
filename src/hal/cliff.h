@@ -10,6 +10,7 @@
 
 namespace troll {
 
+#if HAS_CLIFF
 class CliffSensors {
  public:
   // thresholds[i] != 0 → fixed by the user. thresholds[i] == 0 → automatic: sample the desk under
@@ -50,5 +51,27 @@ class CliffSensors {
   bool     rawState_[CLIFF_COUNT] = {false, false, false};
   uint32_t rawStateAt_[CLIFF_COUNT] = {0, 0, 0};
 };
+#else
+// Lite: no edge sensors. The same interface; every sensor reads "desk" and counts as
+// calibrated, so nothing downstream blocks on it. "Lifted" comes from the IMU (hal/sensors.cpp).
+class CliffSensors {
+ public:
+  void begin(const uint16_t*, bool = true) { log_i("cliff: no edge sensors (Lite build)"); }
+  void update(uint32_t) {}
+  bool     cliff(uint8_t) const { return false; }
+  bool     anyFront() const { return false; }
+  bool     all() const { return false; }
+  uint16_t raw(uint8_t) const { return 0; }
+  uint16_t threshold(uint8_t) const { return 0; }
+  uint16_t baseline(uint8_t) const { return 0; }
+  bool     calibrated(uint8_t) const { return true; }
+  bool     allCalibrated() const { return true; }
+  bool     automatic(uint8_t) const { return false; }
+  bool     anyAutomatic() const { return false; }
+  bool     calibrateOnTable() { return true; }
+  bool     calibrateAuto() { return true; }
+  void     setThreshold(uint8_t, uint16_t) {}
+};
+#endif
 
 }  // namespace troll

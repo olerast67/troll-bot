@@ -19,6 +19,8 @@ The first connection is described step by step in [first-boot.md](first-boot.md)
 
 ## Header
 
+Next to the name there is a badge with the firmware version: Lite or Full. In Lite the panel hides everything about the wheels: the wheels checkbox, the maneuvers, the drive pad, the cliff thresholds and calibration, the motor test, the cliff sensor rows.
+
 The header holds status badges. They are visible on every tab.
 
 | Badge | What it shows |
@@ -58,7 +60,7 @@ Each prank has a title, a name in the code, a run count, a reaction count and th
 | «Запустить» | Run | Starts the prank at once, bypassing the schedule. |
 | «Остановить текущую» | Stop the current one | Interrupts the prank and returns the body to the starting position. |
 
-The Run button does not check the toxicity level, the quiet hours and the cooldown. With the wheels checkbox («Колёса») cleared the driving pranks `cat_mug`, `edge_peek`, `dodge`, `phone_vib` and `sneak` do not start, the panel answers «Колёса выключены в настройках» (wheels are off in the settings). Before you run them, make sure the cliff sensors are calibrated.
+The Run button does not check the toxicity level, the quiet hours and the cooldown. With the wheels checkbox («Колёса») cleared the driving pranks `cat_mug`, `edge_peek` and `sneak` do not start, the panel answers «Колёса выключены в настройках» (wheels are off in the settings). Before you run them, make sure the cliff sensors are calibrated. In Lite these three pranks are not in the list, and `dodge` and `phone_vib` work with the head and the ears. The `gift` prank starts from the button even without the New Year pack checkbox; on schedule only with it.
 
 During a firmware update the panel answers «Идёт обновление, робот стоит на месте» (update in progress, the robot stands still).
 
@@ -173,7 +175,8 @@ The settings are written to the memory of the robot with the Save button («Со
 | «Часовой пояс, часов от UTC» | Time zone, hours from UTC | 3 | from -12 to 14 | At once. |
 | «Звук» | Sound | On | | At once. Turns off both the speaker and the buzzer. |
 | «Громкость динамика» | Speaker volume | 60 % | 0-100 % | At once. Does not affect the buzzer. |
-| «Колёса» | Wheels | On | | At once. |
+| «Колёса» | Wheels | On | | At once. Lite has no checkbox, the wheels are always off. |
+| «Новогодний набор» | New Year pack | Off | | At once. Turns on the hat above the eyes, the `jingle` sound and the `gift` prank in the schedule. |
 | «Добрый после включения, мин» | Nice after power-on, min | 15 | 0-600 | At once. |
 | «Спать без хозяина через, мин» | Sleep without the owner after, min | 20 | 1-1440 | At once. |
 | «Глубокий сон без хозяина через, мин» | Deep sleep without the owner after, min | 180 | 0-10080, 0 turns deep sleep off | At once. |
@@ -194,7 +197,7 @@ The panel shows the saved Wi-Fi password as asterisks. An empty network or passw
 
 | Block | Meaning | Which file to upload |
 |---|---|---|
-| «Прошивка» | Firmware | `firmware.bin` from the folder `.pio\build\esp32s3`. |
+| «Прошивка» | Firmware | `firmware.bin` from the folder `.pio\build\esp32s3_full` or `.pio\build\esp32s3_lite`, by the version of the robot. |
 | «Файловая система» | File system | `littlefs.bin` from the same folder. It holds the sounds. |
 
 For the time of the update the robot stops, aborts the prank and falls asleep. Driving, maneuvers and prank starts answer with error 409 during this time. A second upload started at the same time is refused. After the upload the robot restarts by itself. The firmware version is shown at the bottom of the tab. How to get both files is described in [flashing.md](flashing.md).
@@ -216,9 +219,9 @@ Every request passes HTTP Digest authentication: login `troll`, the device passw
 | Method and route | Request body | What it does |
 |---|---|---|
 | `GET /` | | The panel page. |
-| `GET /api/state` | | State, mood, prank list, Wi-Fi, battery, version. |
+| `GET /api/state` | | State, mood, prank list, Wi-Fi, battery, version. The field `variant` answers `lite` or `full`, the field `packNewYear` shows the pack checkbox. |
 | `GET /api/sensors` | | Sensor readings. |
-| `GET /api/settings` | | Settings. The Wi-Fi password is replaced with `***`. |
+| `GET /api/settings` | | Settings and the field `variant`. The Wi-Fi password is replaced with `***`. In Lite `wheelsEnabled` is always `false` and a posted value is not accepted. |
 | `POST /api/settings` | Any settings fields | Changes the given fields and writes the settings to memory. Empty strings in `wifiSsid` and `wifiPass` are skipped. `{"wifiForget":true}` erases the network. |
 | `POST /api/prank/run` | `{"name":"stare"}` | Starts a prank. A driving prank with the wheels off gives error 409. |
 | `POST /api/prank/stop` | | Stops the prank. |
@@ -314,8 +317,9 @@ Every request passes HTTP Digest authentication: login `troll`, the device passw
 | 5 | `alarm` | 12 | `snort` | 19 | `static` |
 | 6 | `tick` | 13 | `sigh` | 20 | `bla_bla` |
 | 7 | `purr` | 14 | `yawn` | 21 | `meow` |
+| | | | | 22 | `jingle` |
 
-Sounds 1 to 8 are played only by the buzzer. For sounds 9 to 21 the firmware looks for the file `/sounds/name.wav`.
+Sounds 1 to 8 are played only by the buzzer. For sounds 9 to 22 the firmware looks for the file `/sounds/name.wav`.
 
 ### Event numbers
 

@@ -2,6 +2,8 @@
 // Analog A0 pin: reflection pulls the reading down, void pushes it up.
 #include "cliff.h"
 
+#if HAS_CLIFF   // the Lite build has the inert CliffSensors from cliff.h
+
 namespace troll {
 
 const uint8_t CliffSensors::pins[CLIFF_COUNT] = {PIN_CLIFF_FL, PIN_CLIFF_FR, PIN_CLIFF_REAR};
@@ -121,3 +123,5 @@ void CliffSensors::update(uint32_t now) {
 }
 
 }  // namespace troll
+
+#endif  // HAS_CLIFF

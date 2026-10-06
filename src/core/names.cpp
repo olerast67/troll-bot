@@ -31,6 +31,7 @@ const char* const kSoundNames[] = {
     "static",
     "bla_bla",
     "meow",
+    "jingle",
 };
 static_assert(sizeof(kSoundNames) / sizeof(kSoundNames[0]) == (size_t)Sound::_Count,
               "kSoundNames is out of sync with enum Sound");

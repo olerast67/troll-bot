@@ -57,6 +57,8 @@ struct IComms {
   virtual bool timeValid() const = 0;                     // NTP synced
   virtual uint8_t localHour() const = 0;                  // 0..23, only meaningful if timeValid()
   virtual bool wifiUp() const = 0;
+  // Seconds until the next 1 January 00:00 local time, or -1 when the clock is not valid.
+  virtual int32_t secondsToNewYear() const { return -1; }
 };
 
 struct IStore {

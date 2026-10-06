@@ -588,6 +588,11 @@ void SelfTest::testTof() {
 }
 
 void SelfTest::testCliff() {
+#if !HAS_CLIFF
+  result(StModule::Cliff, StVerdict::Skip, "lite: the Lite robot has no edge sensors",
+         "В версии Lite датчиков края нет.", "reason=lite");
+  return;
+#else
   uint16_t lo[CLIFF_COUNT], hi[CLIFF_COUNT];
   for (uint8_t i = 0; i < CLIFF_COUNT; i++) {
     lo[i] = 0xFFFF;
@@ -631,6 +636,7 @@ void SelfTest::testCliff() {
     ru = "Датчик видит край. В руках или над краем стола это нормально, на столе так быть не должно.";
   }
   result(StModule::Cliff, v, hint, ru, "%s", detail);
+#endif
 }
 
 void SelfTest::testTouch() {
@@ -837,15 +843,27 @@ void SelfTest::testServos() {
            "Плата сервоприводов PCA9685 не найдена на шине, смотри строку i2c.", "pca9685=0");
     return;
   }
+#if HAS_PAW && HAS_JAW && HAS_TAIL
   static const char* const kAskEn =
       "each servo moved a little and came back, in this order: head, paw, jaw, left ear, right "
       "ear, tail; one that did not move is unplugged or on the wrong channel";
   static const char* const kAskRu =
       "Каждый сервопривод должен чуть повернуться и вернуться. Порядок: голова, лапа, челюсть, "
       "левое ухо, правое ухо, хвост. Если какой-то не шевельнулся, он отключён или стоит не в том канале.";
+#else
+  static const char* const kAskEn =
+      "each servo moved a little and came back, in this order: head (channel 0), left ear (3), "
+      "right ear (4); one that did not move is unplugged or on the wrong channel";
+  static const char* const kAskRu =
+      "Каждый сервопривод должен чуть повернуться и вернуться. Порядок: голова (канал 0), "
+      "левое ухо (3), правое ухо (4). Если какой-то не шевельнулся, он отключён или стоит не в том канале.";
+#endif
   setPrompt(StModule::Servos, kAskEn, kAskRu);
   const float swing = (float)SELFTEST_SERVO_SWING_DEG;
+  unsigned present = 0;
   for (uint8_t ch = 0; ch < SERVO_COUNT; ch++) {
+    if (!SRV_PRESENT(ch)) continue;           // Lite: channels 1, 2 and 5 are empty
+    ++present;
     diag.printfLong(kLineWaitMs, "[SELFTEST] servos WAIT channel=%u name=%s ; watch this servo",
                     (unsigned)ch, kServoNames[ch]);
     const float c = kServoCentre[ch];
@@ -858,10 +876,15 @@ void SelfTest::testServos() {
   d_.motion->relax();                   // neutral pose, then limp
   sleepMs(700);
   result(StModule::Servos, StVerdict::Check, kAskEn, kAskRu, "pca9685=1 channels=%u swing_deg=%u",
-         (unsigned)SERVO_COUNT, (unsigned)SELFTEST_SERVO_SWING_DEG);
+         present, (unsigned)SELFTEST_SERVO_SWING_DEG);
 }
 
 void SelfTest::testMotors() {
+#if !HAS_WHEELS
+  result(StModule::Motors, StVerdict::Skip, "lite: the Lite robot has no wheels",
+         "В версии Lite колёс нет.", "reason=lite");
+  return;
+#else
   const SensorSnapshot s = d_.sensors->snapshot();
   if (!d_.cfg->wheelsEnabled) {
     result(StModule::Motors, StVerdict::Skip, "the wheels are switched off in the settings",
@@ -905,6 +928,7 @@ void SelfTest::testMotors() {
   }
   result(StModule::Motors, StVerdict::Check, kAskEn, kAskRu, "lifted=%d force=%d steps=%u duty=%.2f ms=%u",
          s.lifted ? 1 : 0, force_ ? 1 : 0, done, (double)SELFTEST_MOTOR_DUTY, (unsigned)SELFTEST_MOTOR_MS);
+#endif
 }
 
 void SelfTest::testWifi() {

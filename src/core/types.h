@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
+#include "../config.h"   // HAS_* build-variant flags (plain macros, no Arduino)
 
 namespace troll {
 
@@ -161,6 +162,7 @@ enum class Sound : uint8_t {
   Static,
   BlaBla,          // mocking speech
   Meow,
+  Jingle,          // New Year pack: four bars of sleigh bells
   _Count
 };
 
@@ -218,7 +220,7 @@ struct Settings {
   uint8_t  quietTo = 8;
   bool     soundEnabled = true;
   float    volume = 0.6f;           // 0..1 speaker
-  bool     wheelsEnabled = true;    // false = no chassis, skip driving pranks
+  bool     wheelsEnabled = HAS_WHEELS != 0;   // false = no chassis, skip driving pranks (always false in Lite)
   bool     filmMode = false;        // no cooldowns, no honeymoon, no quiet hours
   uint16_t honeymoonMin = 15;       // nice for this long after boot
   uint16_t sleepAfterMin = 20;      // owner absent → sleep
@@ -229,6 +231,8 @@ struct Settings {
   char     hostname[32]  = "troll";
   char     wifiSsid[33]  = "";
   char     wifiPass[65]  = "";
+  // Appended in 0.2 (the NVS blob is append-only, see web/settings_store.cpp).
+  bool     packNewYear = false;     // New Year pack: Jingle, the hat over the eyes, the `gift` prank
 };
 
 // ------------------------------------------------------------ fused sensor snapshot (100 Hz)

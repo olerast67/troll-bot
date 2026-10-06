@@ -2,7 +2,7 @@
 
 [Русская версия](../first-boot.md)
 
-You bring the robot up in parts: connect one module, check it, take the next one. This way a wiring mistake shows up at once. The wheels are connected last.
+You bring the robot up in parts: connect one module, check it, take the next one. This way a wiring mistake shows up at once. The wheels are connected last. For the Lite version skip the sections about the cliff sensors and the motors: the `esp32s3_lite` firmware does not wait for them, and in the self-test these items answer `SKIP reason=lite`.
 
 The firmware compiles, but has not run on hardware yet. The sensor thresholds and servo limits in `src/config.h` are calculated values, and you will have to tune them to your build. Each section says what to change and where.
 

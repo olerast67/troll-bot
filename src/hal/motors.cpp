@@ -9,6 +9,8 @@
 // so the "off" part of every period shorts the motor through the high-side switches.
 #include "motors.h"
 
+#if HAS_WHEELS   // the Lite build has the inert Motors from motors.h
+
 namespace troll {
 
 namespace {
@@ -96,3 +98,5 @@ void Motors::writeSide(uint8_t in1, uint8_t in2, float v, bool invert) {
 }
 
 }  // namespace troll
+
+#endif  // HAS_WHEELS

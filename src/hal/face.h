@@ -24,6 +24,8 @@ class Face : public IFace {
   void flash(uint16_t ms = 120) override;
   void showText(const char* utf8, uint16_t ms) override;
   void setIdle(bool on) override;
+  // New Year pack: a red hat with a white trim and a pompom above the eyes while on. Any task.
+  void setHat(bool on);
 
   // Renders one frame. Public so the web panel can request a PNG-ish dump later.
   void renderFrame(uint32_t now);
@@ -67,6 +69,8 @@ class Face : public IFace {
   void  drawBrow(const EyeParams& p, int cx, int eyeTop, int eyeW, bool leftEye);
   void  layoutCaption();
   void  drawCaption();
+  void  drawBigCaption();       // one or two digits across the whole face (the clock prank)
+  void  drawHat();
   void  drawTestPattern();
 
   mutable portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
@@ -80,6 +84,7 @@ class Face : public IFace {
   uint32_t   textUntil_ = 0;
   char       text_[48] = {0};
   bool       screenOn_ = true, idle_ = true;
+  bool       hat_ = false;             // under mux_
   uint32_t   nextGlanceAt_ = 0;
   void*      gfx_ = nullptr;      // LGFX*
   void*      sprite_ = nullptr;   // LGFX_Sprite*
@@ -104,6 +109,7 @@ class Face : public IFace {
   bool       suspiciousRight_ = false;         // Suspicious alternates the side-eye direction
   char       caption_[48] = {0};               // face-task copy of text_
   uint8_t    captionSplit_ = 0;                // byte index where the caption wraps, 0 = one line
+  bool       captionBig_ = false;              // caption is 1–2 digits: drawn huge, over the eyes
   TaskHandle_t task_ = nullptr;
 };
 

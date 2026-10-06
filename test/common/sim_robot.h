@@ -230,6 +230,7 @@ inline uint32_t soundMs(Sound s) {
     case Sound::Static:        return 1000;
     case Sound::BlaBla:        return 1000;
     case Sound::Meow:          return 700;
+    case Sound::Jingle:        return 1900;
     default:                   return 0;
   }
 }

@@ -128,10 +128,12 @@ struct MockComms : IComms {
   bool    timeOk = false;
   uint8_t hour = 12;
   bool    wifi = false;
+  int32_t toNewYear = -1;      // what secondsToNewYear() answers (-1 = clock not valid)
 
   bool timeValid() const override { return timeOk; }
   uint8_t localHour() const override { return hour; }
   bool wifiUp() const override { return wifi; }
+  int32_t secondsToNewYear() const override { return toNewYear; }
 };
 
 // ------------------------------------------------------------ store (tiny key → value map)

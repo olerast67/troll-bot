@@ -40,7 +40,8 @@ class MotionController : public IMotion {
 
   // The "wheels" setting, enforced at the bottom: while false the motors never get a duty,
   // every maneuver (Wiggle included) is refused and a running one fails. Any task.
-  void setWheelsEnabled(bool on) { wheelsEnabled_ = on; }
+  // The Lite build has no wheels: the flag stays false whatever the settings say.
+  void setWheelsEnabled(bool on) { wheelsEnabled_ = on && HAS_WHEELS; }
   bool wheelsEnabled() const { return wheelsEnabled_; }
   // Optional veto asked before the wheels move (main.cpp passes "a firmware update is
   // running"). The function must be cheap and callable from any task.
@@ -130,9 +131,9 @@ class MotionController : public IMotion {
   float lastL_ = 0, lastR_ = 0;        // last values sent to the motors
   bool  motorsOn_ = false;
   bool  snapStale_ = false;            // the snapshot is too old to drive on (task only)
-  volatile bool wheelsEnabled_ = true;
+  volatile bool wheelsEnabled_ = HAS_WHEELS != 0;
   bool (*volatile inhibit_)() = nullptr;
-  bool  wheelsLocked() const { return !wheelsEnabled_ || (inhibit_ != nullptr && inhibit_()); }
+  bool  wheelsLocked() const { return !HAS_WHEELS || !wheelsEnabled_ || (inhibit_ != nullptr && inhibit_()); }
   // active braking after a safety stop (task only)
   bool     brakeArmed_ = false, braking_ = false;
   uint32_t brakeUntil_ = 0;

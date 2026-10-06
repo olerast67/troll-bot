@@ -8,6 +8,28 @@ The scheme is based on the code and has not been tested on hardware yet. The fir
 
 Before every change in the wiring, disconnect the power: both the battery switch and the USB cable.
 
+## The Lite version
+
+Lite is built on the same board without the chassis. The tables below apply to both versions except the sections "Motors and DRV8833" and "TCRT5000 cliff sensors". What is connected in Lite is collected in one table.
+
+| Module | Board pins | Note |
+|---|---|---|
+| ST7735S display | GPIO 40, 41, 42, 39, 38 | As in Full. |
+| MPU6050, VL53L0X, PCA9685 | GPIO 8 SDA, GPIO 9 SCL | As in Full. |
+| Servos | PCA9685 channels 0, 3, 4 | Head, left ear, right ear. Channels 1, 2 and 5 are empty, the firmware writes nothing to them. |
+| MAX4466 microphone | GPIO 7 | |
+| Battery divider | GPIO 1 | |
+| Touch pads | GPIO 10, 11, 12 | |
+| Buzzer | GPIO 2 | |
+| MAX98357A amplifier | GPIO 13, 14, 48 | |
+| LD2410C radar | GPIO 21, 47 | |
+| BOOT button | GPIO 0 | |
+| Module power switch | GPIO 3 | |
+
+Free pins in Lite: GPIO 4, 5, 6 (ADC and touch) and GPIO 15, 16, 17, 18. The Lite firmware does not touch them; no jumpers on GPIO 4-6 are needed. The 5 V rail in Lite feeds the PCA9685, the amplifier and the radar; there is no DRV8833 in the scheme.
+
+A lift is detected in Lite from the MPU6050: a jolt of acceleration on a still robot after which it keeps moving for 0.35 seconds or is tilted by more than 14 degrees. A robot held level and still in a hand for 0.8 seconds counts as put down. The thresholds are in `src/config.h` in the `IMU_LIFT_*` block.
+
 ## Power scheme
 
 ```mermaid
@@ -110,6 +132,8 @@ The pull-up resistors are on the modules. You do not need extra ones.
 
 ### Motors and DRV8833
 
+Full only.
+
 | DRV8833 pin | Goes to | Note |
 |---|---|---|
 | AIN1 | GPIO 15 | Left motor. |
@@ -125,6 +149,8 @@ The pull-up resistors are on the modules. You do not need extra ones.
 Motor PWM: 20 kHz, 8 bits. The wheels are 30-40 mm in diameter, with a ball caster at the rear.
 
 ### TCRT5000 cliff sensors
+
+Full only.
 
 | Sensor | Module pin | Board GPIO | Position |
 |---|---|---|---|
@@ -262,7 +288,7 @@ An analog input without a signal gives random readings. Firmware version 0.1.0 t
 | Input | Missing module | Jumper to | What happens without the jumper |
 |---|---|---|---|
 | GPIO 1 | Battery with divider | GND | A floating input may read a voltage between 2.5 and 3.35 V. The firmware takes it for an empty battery, says goodbye and goes to deep sleep. With the jumper the panel shows «нет батареи» (no battery). |
-| GPIO 4, 5, 6 | Cliff sensors | GND | The calibration fails, the wheels are blocked. The robot may decide that it was lifted: angry face and a beep every 2 seconds for 30 seconds. |
+| GPIO 4, 5, 6 | Cliff sensors | GND | Full only: the calibration fails, the wheels are blocked. The robot may decide that it was lifted: angry face and a beep every 2 seconds for 30 seconds. In Lite these inputs are not read. |
 | GPIO 7 | Microphone | GND | Noise may pass for claps and shouting. |
 
 You need the jumper on GPIO 1 until the divider is soldered. Remove it before you connect the divider. With the divider in place you do not need the jumper: with the battery switched off the lower resistor pulls the input to ground, and the panel shows «нет батареи».
@@ -279,7 +305,7 @@ You need the jumper on GPIO 1 until the divider is soldered. Remove it before yo
 
 Analog inputs GPIO 11-14 belong to ADC2 and do not work while Wi-Fi is on. All analog sensors of the robot are on GPIO 1-10.
 
-After you wire everything from the tables, no free pins are left on the board.
+After you wire a Full robot from the tables, no free pins are left on the board. In Lite GPIO 4, 5, 6, 15, 16, 17, 18 are free.
 
 The ESP32-S3-DevKitC-1 board has an RGB LED. According to the Espressif documentation, it is connected to GPIO 48 on board version 1.0 and to GPIO 38 on board version 1.1. The robot uses both pins, so the LED may light up in a random colour. The LED only listens to the line. It does not change the signal for the amplifier or the display.
 

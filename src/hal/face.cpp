@@ -59,6 +59,14 @@ constexpr uint16_t COL_TEST_GREEN  = rgb565(0, 255, 0);
 constexpr uint16_t COL_TEST_BLUE   = rgb565(0, 0, 255);
 constexpr uint16_t COL_TEST_YELLOW = rgb565(255, 255, 0);
 constexpr int      TEST_CORNER     = 30;
+constexpr uint16_t COL_HAT         = rgb565(210, 30, 40);
+constexpr uint16_t COL_HAT_TRIM    = rgb565(245, 245, 245);
+constexpr int      HAT_BAND_Y      = 20;    // bottom of the white trim; the eyes start at row 30
+constexpr int      HAT_BAND_H      = 7;
+constexpr int      HAT_X0          = 18, HAT_X1 = 110;   // trim from..to
+constexpr int      HAT_TIP_X       = 96, HAT_TIP_Y = 1;  // the tip leans to the viewer's right
+constexpr int      HAT_POMPOM_R    = 4;
+constexpr int      BIG_TEXT_SIZE   = 5;     // 10 px font × 5 = 50 px digits
 
 // Eye palette (rgb888 components, eased like every other eye parameter).
 constexpr float EYE_R = 120, EYE_G = 230, EYE_B = 255;    // cyan-white
@@ -237,6 +245,12 @@ void Face::setIdle(bool on) {
   portEXIT_CRITICAL(&mux_);
 }
 
+void Face::setHat(bool on) {
+  portENTER_CRITICAL(&mux_);
+  hat_ = on;
+  portEXIT_CRITICAL(&mux_);
+}
+
 void Face::testPattern(uint16_t ms) {
   const uint32_t until = millis() + ms;
   portENTER_CRITICAL(&mux_);
@@ -259,9 +273,10 @@ void Face::renderFrame(uint32_t now) {
   float      lookReqX, lookReqY;
   uint16_t   lookReqMs;
   uint32_t   blinkReq, flashUntil, textUntil;
-  bool       screenOn, idle, testOn;
+  bool       screenOn, idle, testOn, hat;
   uint8_t    textSeq;
   portENTER_CRITICAL(&mux_);
+  hat = hat_;
   if (testOn_ && due(now, testUntil_)) testOn_ = false;
   testOn = testOn_;
   exprSeq = exprSeq_;
@@ -366,7 +381,11 @@ void Face::renderFrame(uint32_t now) {
     drawEye(l, EYE_L_CX + jx, EYE_CY + jy + bobL, true);
     drawEye(r, EYE_R_CX + jx, EYE_CY + jy + bobR, false);
     drawMouth(drawExpr_);
-    if (!due(now, textUntil) && caption_[0]) drawCaption();
+    if (hat) drawHat();
+    if (!due(now, textUntil) && caption_[0]) {
+      if (captionBig_) drawBigCaption();
+      else drawCaption();
+    }
   }
 
   // ---- 5. push (DMA when the bus allows it)
@@ -765,7 +784,12 @@ void Face::drawMouth(Expression e) {
 
 void Face::layoutCaption() {
   // Called once per showText(): finds where the text wraps to a second line (0 = fits).
+  // One or two plain digits are not a caption but a countdown: drawn huge over the eyes.
   captionSplit_ = 0;
+  const size_t len = strlen(caption_);
+  captionBig_ = len >= 1 && len <= 2;
+  for (size_t i = 0; i < len && captionBig_; i++) captionBig_ = caption_[i] >= '0' && caption_[i] <= '9';
+  if (captionBig_) return;
   lgfx::LGFX_Sprite* s = S(sprite_);
   s->setFont(&lgfx::fonts::efontJA_10);   // Unicode bitmap font: ASCII + full Cyrillic
   s->setTextSize(1);
@@ -803,6 +827,28 @@ void Face::drawTestPattern() {
   s->setTextDatum(lgfx::textdatum_t::middle_center);
   s->drawString("TEST", TFT_W / 2, TFT_H / 2);
   s->setTextSize(1);
+}
+
+void Face::drawBigCaption() {
+  lgfx::LGFX_Sprite* s = S(sprite_);
+  s->setFont(&lgfx::fonts::efontJA_10);
+  s->setTextSize(BIG_TEXT_SIZE);
+  s->setTextColor(COL_TEXT);
+  s->setTextDatum(lgfx::textdatum_t::middle_center);
+  const int fh = s->fontHeight();
+  const int bandH = fh + 2 * CAPTION_PAD;
+  s->fillRect(0, TFT_H / 2 - bandH / 2, TFT_W, bandH, COL_BG);
+  s->drawString(caption_, TFT_W / 2, TFT_H / 2);
+  s->setTextSize(1);
+}
+
+// The New Year pack: a red cap above the eyes, white trim, the tip hanging to one side.
+void Face::drawHat() {
+  lgfx::LGFX_Sprite* s = S(sprite_);
+  const int baseY = HAT_BAND_Y - HAT_BAND_H;
+  s->fillTriangle(HAT_X0 + 6, baseY, HAT_X1 - 6, baseY, HAT_TIP_X, HAT_TIP_Y, COL_HAT);
+  s->fillRect(HAT_X0, HAT_BAND_Y - HAT_BAND_H, HAT_X1 - HAT_X0, HAT_BAND_H, COL_HAT_TRIM);
+  s->fillCircle(HAT_TIP_X + 6, HAT_TIP_Y + HAT_POMPOM_R, HAT_POMPOM_R, COL_HAT_TRIM);
 }
 
 void Face::drawCaption() {

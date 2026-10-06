@@ -80,8 +80,8 @@ static const char* wakeName(esp_sleep_wakeup_cause_t c) {
 // The boot report: fixed "[BOOT]" lines for whoever reads the USB log. No secrets in here (the
 // device password is printed by settings_store at the moment it is read, nowhere else).
 static void bootReport(bool displayOk, bool imuOk, bool fsOk) {
-  diag.printf("[BOOT] fw=%s reset=%s wake=%s boot_ms=%lu", TROLL_FW_VERSION, SelfTest::resetReason(),
-              wakeName(esp_sleep_get_wakeup_cause()), (unsigned long)millis());
+  diag.printf("[BOOT] fw=%s variant=%s reset=%s wake=%s boot_ms=%lu", TROLL_FW_VERSION, TROLL_VARIANT_NAME,
+              SelfTest::resetReason(), wakeName(esp_sleep_get_wakeup_cause()), (unsigned long)millis());
   diag.printf("[BOOT] modules display=%d imu=%d tof=%d servos=%d speaker=%d fs=%d battery=%d "
               "cliff_calibrated=%d radar=pending",
               displayOk ? 1 : 0, imuOk ? 1 : 0, sensors.tofOk() ? 1 : 0, servos.ok() ? 1 : 0,
@@ -93,11 +93,11 @@ static void bootReport(bool displayOk, bool imuOk, bool fsOk) {
               (unsigned long)ESP.getFlashChipSize());
   diag.printfLong(0,
                   "[BOOT] settings toxicity=%u quiet=%d quiet_from=%u quiet_to=%u sound=%d volume=%.2f "
-                  "wheels=%d honeymoon_min=%u sleep_after_min=%u deep_sleep_after_min=%u tz=%d "
+                  "wheels=%d pack_newyear=%d honeymoon_min=%u sleep_after_min=%u deep_sleep_after_min=%u tz=%d "
                   "touch_pct=%u cliff_thr=%u,%u,%u hostname=%s wifi_saved=%d",
                   (unsigned)settings.toxicity, settings.quietEnabled ? 1 : 0, (unsigned)settings.quietFrom,
                   (unsigned)settings.quietTo, settings.soundEnabled ? 1 : 0, (double)settings.volume,
-                  settings.wheelsEnabled ? 1 : 0, (unsigned)settings.honeymoonMin,
+                  settings.wheelsEnabled ? 1 : 0, settings.packNewYear ? 1 : 0, (unsigned)settings.honeymoonMin,
                   (unsigned)settings.sleepAfterMin, (unsigned)settings.deepSleepAfterMin,
                   (int)settings.tzOffsetHours, (unsigned)settings.touchThresholdPct,
                   (unsigned)settings.cliffThreshold[0], (unsigned)settings.cliffThreshold[1],
@@ -178,6 +178,7 @@ static void brainTask(void*) {
       prevPaused = paused;
       brain.telemetry(tm, now);
       telemetryShare.publish(tm);
+      face.setHat(settings.packNewYear);   // the New Year pack toggle from the panel, cheap to repeat
     }
     if (power.pending()) deepSleepWhenParked(now);
     vTaskDelayUntil(&last, period);
@@ -247,6 +248,7 @@ void setup() {
   // Face first so the robot looks alive while the rest boots.
   const bool displayOk = face.begin();
   face.setExpression(Expression::Asleep, 0);
+  face.setHat(settings.packNewYear);
   face.startTask();
 
   buzzer.begin();

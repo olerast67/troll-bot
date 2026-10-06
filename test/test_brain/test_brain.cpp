@@ -353,7 +353,11 @@ static void test_lifted_held_put_down_offended(void) {
   sim->post(Ev::Lifted);
   ASSERT_STATE(State::Held);
   TEST_ASSERT_EQUAL_INT((int)Expression::Angry, (int)sim->rob.face.last);
+#if HAS_WHEELS
   TEST_ASSERT_EQUAL_INT((int)Maneuver::Wiggle, (int)sim->rob.motion.lastManeuver);
+#else
+  TEST_ASSERT_EQUAL_INT(0, sim->rob.motion.maneuvers);   // Lite: nothing to spin in the air
+#endif
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 15.f, sim->brain.mood().grudge);
 
   sim->advance(4500);                  // protest beeps every 2 s
@@ -656,6 +660,7 @@ static void test_own_noise_is_not_a_reaction(void) {
 
 static void test_object_in_front_of_a_wheels_prank_is_not_the_owner(void) {
   sim->cfg.toxicity = 0;
+  sim->cfg.wheelsEnabled = true;       // the brain is the same on both variants; Lite only never loads it as on
   fakeA.wheels = true;
   fakeA.ticksToRun = 30;
   sim->brain.addPrank(&fakeA);
@@ -730,6 +735,7 @@ static void test_sleep_after_owner_leaves_and_wake_on_touch(void) {
 // ---------------------------------------------------------------- commands & names
 
 static void test_commands(void) {
+  sim->cfg.wheelsEnabled = true;       // the brain is the same on both variants; Lite only never loads it as on
   sim->cfg.toxicity = 0;
   sim->brain.addPrank(&fakeA);
   sim->begin();
@@ -792,6 +798,7 @@ static void test_commands(void) {
 // ---------------------------------------------------------------- pause (self-test, console)
 
 static void test_pause_leaves_the_body_alone(void) {
+  sim->cfg.wheelsEnabled = true;       // the brain is the same on both variants; Lite only never loads it as on
   sim->ownerPresent(true);
   fakeA.ticksToRun = 1000000;
   sim->brain.addPrank(&fakeA);

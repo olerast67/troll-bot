@@ -371,6 +371,21 @@ def gen_meow():
     return mix(gain(m, 0.35), v, at=0.05)
 
 
+def gen_jingle():
+    """Sleigh bells: 'Jingle bells, jingle bells, jingle all the way' as struck bells with a
+    shaker of filtered noise under every note, under two seconds."""
+    notes = [(1319, 0.12), (1319, 0.12), (1319, 0.24), (1319, 0.12), (1319, 0.12), (1319, 0.24),
+             (1319, 0.12), (1568, 0.12), (1047, 0.16), (1175, 0.10), (1319, 0.30)]
+    out = []
+    t = 0.0
+    for f, d in notes:
+        b = bell(d + 0.15, f, [(1.0, 1.0, 0.25), (2.76, 0.35, 0.12), (5.4, 0.12, 0.06)])
+        shake = mul(highpass(noise(0.06), 4000), envelope(samples(0.06), 0.004, 0.04))
+        out = mix(out, mix(b, gain(shake, 0.25)), at=t)
+        t += d
+    return gain(out, 0.9)
+
+
 SOUNDS = {
     "scream": gen_scream,
     "hehe": gen_hehe,
@@ -385,6 +400,7 @@ SOUNDS = {
     "static": gen_static,
     "bla_bla": gen_bla_bla,
     "meow": gen_meow,
+    "jingle": gen_jingle,
 }
 
 

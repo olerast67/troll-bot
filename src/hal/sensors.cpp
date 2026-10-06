@@ -462,6 +462,7 @@ void SensorHub::fuse(uint32_t now, float dtS) {
   }
   // (a single failed burst read keeps the previous IMU values)
 
+#if HAS_CLIFF
   // ---- cliff sensors and "lifted"
   cliff_.update(now);
   for (uint8_t i = 0; i < CLIFF_COUNT; i++) {
@@ -509,6 +510,47 @@ void SensorHub::fuse(uint32_t now, float dtS) {
     liftedSince_ = 0;
     snap_.lifted = false;
   }
+#else
+  // ---- "lifted" without edge sensors (Lite build): the IMU alone. A lift begins with a jolt
+  // of |g| on a robot that was still a moment ago, and is confirmed when the robot keeps moving
+  // for IMU_LIFT_CONFIRM_MS or tilts past IMU_LIFT_TILT_DEG: a hand is never level and never
+  // steady. A jolt after which the robot is still again within IMU_LIFT_CANCEL_MS was a knock on
+  // the desk. Put down = resting upright for IMU_LIFT_PUTDOWN_MS. Known limit: a robot carried
+  // perfectly level and perfectly smoothly reads as standing on the desk; held still in the
+  // air it reads as put down after 0.8 s (the Full robot's edge sensors would keep saying
+  // "lifted"). The cliff fields of the snapshot stay false.
+  cliff_.update(now);
+  for (uint8_t i = 0; i < CLIFF_COUNT; i++) {
+    snap_.cliff[i]    = false;
+    snap_.cliffRaw[i] = 0;
+  }
+  if (!imu_.ok() || snap_.freeFall || snap_.flipped) {
+    liftJoltAt_ = 0;
+    snap_.lifted = false;
+  } else {
+    const float g = sqrtf(snap_.ax * snap_.ax + snap_.ay * snap_.ay + snap_.az * snap_.az);
+    const bool jolt   = fabsf(g - 1.0f) > IMU_LIFT_G;
+    const bool tilted = fabsf(snap_.pitch) > IMU_LIFT_TILT_DEG || fabsf(snap_.roll) > IMU_LIFT_TILT_DEG;
+    if (!snap_.lifted) {
+      if (liftJoltAt_ == 0) {
+        const bool wasStill = lastStillAt_ != 0 && now - lastStillAt_ <= STILL_RECENT_MS * 5;
+        if (jolt && wasStill && !motors) liftJoltAt_ = nz(now);
+      } else if (snap_.still) {
+        if (stillSince_ != 0 && now - stillSince_ >= IMU_LIFT_CANCEL_MS) liftJoltAt_ = 0;   // a knock
+      } else if (now - liftJoltAt_ >= IMU_LIFT_CONFIRM_MS || tilted) {
+        snap_.lifted = true;
+        lastLiftedAt_ = nz(now);
+      }
+    } else {
+      lastLiftedAt_ = nz(now);
+      if (restSince_ != 0 && now - restSince_ >= IMU_LIFT_PUTDOWN_MS) {
+        snap_.lifted = false;
+        liftJoltAt_ = 0;
+      }
+    }
+  }
+  liftedSince_ = 0;
+#endif  // HAS_CLIFF
 
   // ---- touch pads
   touch_.update(now);

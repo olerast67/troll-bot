@@ -18,6 +18,7 @@ class Comms : public IComms {
   bool timeValid() const override;
   uint8_t localHour() const override;
   bool wifiUp() const override;
+  int32_t secondsToNewYear() const override;   // -1 until NTP has set the clock
 
   // No firmware update is being written. main.cpp waits for this before deep sleep. Any task.
   bool idle() const;
@@ -27,6 +28,7 @@ class Comms : public IComms {
   void loop();
   void runJobs();
   WifiManager* wifi_ = nullptr;
+  const Settings* cfg_ = nullptr;
   bool prevWifi_ = false, prevTime_ = false;
 };
 

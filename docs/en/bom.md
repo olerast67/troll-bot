@@ -8,6 +8,29 @@ The firmware is written and compiles. The first robot is being assembled. The pr
 
 The firmware is designed to work with an incomplete set. If a module does not answer, the firmware logs it once and works with what is connected. The "Without it" column says what you lose.
 
+## Two versions
+
+The robot is built in two versions on the same board. Lite stays in place: it has no wheels, cliff sensors, paw, jaw or tail. Full drives along the desk. The firmware for each version is built by its own environment, see [flashing.md](flashing.md).
+
+| Module | Lite | Full |
+|---|---|---|
+| ESP32-S3-DevKitC-1 N16R8 board | 1 | 1 |
+| ST7735S 128x128 display | 1 | 1 |
+| MPU6050 sensor | 1 | 1 |
+| Buzzer, transistor, 1 kOhm resistor | 1 | 1 |
+| Copper tape for three pads | 3 | 3 |
+| PCA9685 board | 1 | 1 |
+| SG90 or MG90S servos | 3: head, left ear, right ear | 6: head, paw, jaw, two ears, tail |
+| VL53L0X rangefinder | 1 | 1 |
+| MAX4466 microphone | 1 | 1 |
+| MAX98357A amplifier and speaker | 1 | 1 |
+| HLK-LD2410C radar | 1 | 1 |
+| N20 motors, DRV8833 driver, wheels, ball caster | None | 2, 1, 2, 1 |
+| TCRT5000 cliff sensors | None | 3 |
+| Power parts | The same | The same |
+
+In Lite the MPU6050 detects that the robot was lifted; the cliff sensors are not needed for it. Channels 1, 2 and 5 of the PCA9685 stay empty in Lite, the firmware writes nothing to them.
+
 ## Required modules
 
 | Module | Qty | What it is for | Without it | What to check when buying |
@@ -28,12 +51,12 @@ You can use a 1.5 inch OLED on SSD1351 with the same 128x128 resolution in place
 | Module | Qty | What it is for | Without it | What to check when buying |
 |---|---|---|---|---|
 | PCA9685 board, 16 channels | 1 | Drives six servos over I2C. | No head, paw, jaw, ears or tail. The face on the screen remains. | Default address 0x40: the address jumpers are not soldered. There is a V+ terminal block for servo power. |
-| SG90 or MG90S servos | 6 | Head pan, paw, jaw, two ears, tail. | Same. | Take an MG90S with metal gears for the paw: the paw pushes objects. |
-| N20 gear motors, 6 V, gear ratio from 1:100 to 1:150 | 2 | Wheels. | No driving pranks: `cat_mug`, `phone_vib`, `edge_peek`, `dodge`, `sneak`. Clear the wheels checkbox («Колёса») in the settings. | Both motors with the same gear ratio. |
-| DRV8833 motor driver | 1 | Drives two motors. | The wheels do not work. | You need a DRV8833. An L298N does not fit: it drops about 2 V on its switches, and too little is left for the motors from the 5 V rail. |
-| Wheels, 30-40 mm, for the N20 shaft | 2 | Drive train. | | Bore for a 3 mm shaft with a flat. |
-| Ball caster | 1 | Third support point at the rear. | | |
-| TCRT5000 sensors on a board | 3 | See the desk edge and detect that the robot was lifted. | Required with wheels: without them the robot drives off the desk. | The module must have an analog output A0. A module with three pins and a single D0 output does not fit. |
+| SG90 or MG90S servos | 6 in Full, 3 in Lite | Head pan, paw, jaw, two ears, tail. In Lite only the head and the ears. | Same. | Take an MG90S with metal gears for the paw: the paw pushes objects. |
+| N20 gear motors, 6 V, gear ratio from 1:100 to 1:150 | 2, Full only | Wheels. | No driving pranks: `cat_mug`, `edge_peek`, `sneak`. `phone_vib` and `dodge` switch to the head and the ears. On Full without motors clear the wheels checkbox («Колёса»); on Lite it is hidden. | Both motors with the same gear ratio. |
+| DRV8833 motor driver | 1, Full only | Drives two motors. | The wheels do not work. | You need a DRV8833. An L298N does not fit: it drops about 2 V on its switches, and too little is left for the motors from the 5 V rail. |
+| Wheels, 30-40 mm, for the N20 shaft | 2, Full only | Drive train. | | Bore for a 3 mm shaft with a flat. |
+| Ball caster | 1, Full only | Third support point at the rear. | | |
+| TCRT5000 sensors on a board | 3, Full only | See the desk edge and detect that the robot was lifted. | Required with wheels: without them the robot drives off the desk. In Lite the MPU6050 detects a lift. | The module must have an analog output A0. A module with three pins and a single D0 output does not fit. |
 | VL53L0X rangefinder | 1 | Sees an object in front of the paw, a hand and a face leaning in. | `cat_mug` does not find the mug, `dodge` does not trigger, `play_dead` scares only on touch. | You need a VL53L0X. A VL53L1X needs a different library. |
 | MAX4466 microphone | 1 | Claps, shouting, speech, silence in the room. | No `echo` and `mimic`, no reaction to shouting and claps. | The board has a gain trimmer. |
 | MAX98357A amplifier | 1 | Plays wav sounds. | The buzzer plays all sounds. | Pins LRC, BCLK, DIN, GAIN, SD, GND, VIN. |

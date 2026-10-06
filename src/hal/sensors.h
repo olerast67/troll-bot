@@ -53,6 +53,7 @@ class SensorHub {
   // The cliff sensors cannot be trusted: one is not calibrated, or all three see "void" while
   // the robot plainly rests on something. The wheels are blocked by the cliff flags; "lifted"
   // is not reported. Fix: put the robot on the desk and calibrate the edge sensors.
+  // Always false on the Lite build (no edge sensors).
   bool cliffFault() const { return restFault_ || !cliff_.allCalibrated(); }
   bool batteryPresent() const { return batt_.present(); }
   CliffSensors& cliff() { return cliff_; }
@@ -109,6 +110,7 @@ class SensorHub {
   // more detector state
   uint32_t stillSince_ = 0, lastStillAt_ = 0;
   uint32_t landedAt_ = 0, liftedAt_ = 0, lastLiftedAt_ = 0;
+  uint32_t liftJoltAt_ = 0;             // Lite: the jolt that may be the start of a lift, 0 = none
   float    impactG_ = 0, bumpG_ = 0;
   bool     bumpPending_ = false;
   bool     prevShaking_ = false, prevFreeFall_ = false, prevFlipped_ = false, prevLifted_ = false;

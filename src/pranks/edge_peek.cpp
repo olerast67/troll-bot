@@ -2,6 +2,8 @@
 // suspicious stare at the owner ("I could, you know"). Then back off, smug.
 #include "pranks/pranks.h"
 
+#if HAS_WHEELS   // the chassis pranks exist only on the Full robot
+
 namespace troll {
 
 namespace {
@@ -128,3 +130,5 @@ void EdgePeekPrank::abort(Ctx& c) {
 }
 
 }  // namespace troll
+
+#endif  // HAS_WHEELS

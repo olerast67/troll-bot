@@ -3,6 +3,8 @@
 #include "pranks/pranks.h"
 #include "pranks/strings_ru.h"
 
+#if HAS_WHEELS   // the chassis pranks exist only on the Full robot
+
 namespace troll {
 
 namespace {
@@ -175,3 +177,5 @@ void CatMugPrank::abort(Ctx& c) {
 }
 
 }  // namespace troll
+
+#endif  // HAS_WHEELS

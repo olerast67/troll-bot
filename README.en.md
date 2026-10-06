@@ -14,12 +14,27 @@ The picture is AI-generated from the description in the firmware, the robot itse
 
 | Part of the project | State |
 |---|---|
-| Firmware | Written and compiles. Version 0.1.0. |
-| First robot | Being assembled. |
+| Firmware | Written and compiles. Version 0.1.0. Two builds from one code base: Full and Lite. |
+| First robot | Being assembled. The Lite version gets onto the desk first. |
 | Testing on hardware | Not done yet. |
 | Board schematic and enclosure models | Not published. |
 
 Nothing in the repository has been tested on an assembled robot yet. When you build one, expect to tune the sensor thresholds and the servo limits. What to change and where is described in [docs/en/first-boot.md](docs/en/first-boot.md).
+
+## Two versions
+
+The robot comes in two versions on the same board with the same firmware. The version is chosen when the firmware is built: environment `esp32s3_full` or `esp32s3_lite` in `platformio.ini`. The pranks, the brain and the panel are shared; the differences are set by the flags `HAS_WHEELS`, `HAS_CLIFF`, `HAS_PAW`, `HAS_JAW`, `HAS_TAIL` in `src/config.h`.
+
+| | Lite | Full |
+|---|---|---|
+| Hardware | ESP32-S3, 128x128 screen, MPU6050, buzzer, speaker, three touch pads, radar, rangefinder, PCA9685 and three servos: head and two ears. | The same plus paw, jaw, tail, two N20 motors with a DRV8833 driver and three cliff sensors. |
+| Pranks | 14. `cat_mug`, `edge_peek` and `sneak` are missing from the list. `dodge` and `phone_vib` use the head and the ears. | 17, everything in the list below. |
+| How it knows it was lifted | From the MPU6050: a jolt of acceleration after which the robot keeps moving or is tilted. A robot held level and still reads as put down after 0.8 seconds. | From the three cliff sensors: all three see a void. |
+| Self-test | The `cliff` and `motors` items answer `SKIP reason=lite`. | All 16 items. |
+| Panel | A Lite badge in the header. No wheels checkbox, drive pad, maneuvers or cliff thresholds. | A Full badge in the header. |
+| Who it is for | A gift: it sits on a shelf or a desk, does not drive and drops nothing, but stares, whispers, judges and plays dead. | A robot that drives along the desk and pushes a mug off. Needs a desk with an edge and sensor calibration. |
+
+Both versions know the New Year pack: the checkbox «Новогодний набор» (New Year pack) in the settings turns on a hat over the eyes, sleigh bells and the `gift` prank.
 
 ## What it does
 
@@ -30,16 +45,20 @@ The robot stands on the desk and watches the owner. It has four mood scales: bor
 | `cat_mug` | Drives to the desk edge, finds a mug, looks at the owner and pushes the mug off with its paw. | Wheels, cliff sensors, rangefinder, paw |
 | `smoke_det` | Every 1-3 minutes makes the short chirp of a smoke detector. Goes silent when the owner comes close. | Buzzer |
 | `near_rhythm` | Beeps once a minute ten times, skips the eleventh beep, and beeps once more half a minute later. | Buzzer |
-| `phone_vib` | Jerks its wheels to imitate a phone on vibrate. | Wheels |
+| `phone_vib` | Imitates a phone on vibrate: Full jerks its wheels, Lite shivers its head and ears over a low buzzer hum. | Wheels, or head and ears |
 | `play_dead` | Goes dark and limp for up to 8 minutes. When the owner leans in, it fires a flash, a scream and a laugh. | Rangefinder or touch pads |
 | `edge_peek` | Hangs its nose over the desk edge and looks at the owner suspiciously for 10-20 seconds. | Wheels, cliff sensors |
 | `stare` | Looks at the owner for 40-90 seconds without blinking. Then turns away and sighs. | Head servo |
-| `dodge` | Backs away from a reaching hand and mocks. Up to five times per prank. | Wheels, rangefinder |
+| `dodge` | Dodges a reaching hand and mocks. Up to five times per prank. Full backs away on its wheels, Lite jerks its head away and flattens its ears. | Rangefinder, wheels or head |
 | `echo` | Answers claps with the same number of beeps, and answers a shout with "bla-bla". | Microphone |
 | `mimic` | While the owner speaks, flaps its jaw and mumbles. | Microphone, jaw |
 | `fake_notif` | Plays a phone notification sound in silence. | Speaker or buzzer |
 | `sneak` | While the owner is away, moves to another place, turns to the owner's chair and freezes. | Wheels, cliff sensors |
 | `no_off` | Refuses to switch off from the fake button in three different ways. | BOOT button |
+| `clock` | At a random moment shows a full-screen countdown from 10 to 0 with ticking. At zero nothing happens, the face is innocent. | Screen, buzzer |
+| `whisper` | Mumbles barely audibly in a quiet room. Goes silent the moment the owner leans in or touches the robot. 3 to 5 times. | Speaker, rangefinder or touch pads |
+| `judge` | When the owner has been talking for more than 20 seconds, turns its head to them slowly, looks suspicious, sighs long and looks away. | Microphone, head servo |
+| `gift` | Only with the New Year pack. Shows how many days are left until New Year, then announces to sleigh bells that there will be no presents. | Clock over Wi-Fi, speaker |
 
 The face is drawn on a 128x128 screen and has 18 expressions. Twelve of them are on the sheet below.
 
@@ -63,12 +82,12 @@ The full list with quantities and buying advice is in [docs/en/bom.md](docs/en/b
 |---|---|
 | Required | ESP32-S3-DevKitC-1 N16R8 board, 1.44 inch ST7735S 128x128 display, MPU6050 sensor, passive buzzer with a transistor, copper tape for three touch pads. |
 | Power | LiPo 1S battery with protection, TP4056 charger module, 5 V 3 A boost converter, 470-1000 uF capacitor, Schottky diode, switch. |
-| Servos | PCA9685 board and six SG90 or MG90S servos. |
-| Drive train | Two N20 motors, DRV8833 driver, three TCRT5000 cliff sensors. |
+| Servos | PCA9685 board and SG90 or MG90S servos: six in Full, three in Lite. |
+| Drive train | Full only: two N20 motors, DRV8833 driver, three TCRT5000 cliff sensors. |
 | Sensors | VL53L0X rangefinder, MAX4466 microphone, LD2410C radar. |
 | Sound | MAX98357A amplifier and a speaker. |
 
-Without the modules from the last four rows the robot works but loses some of the pranks. There are no enclosure models in the repository yet.
+Without the modules from the last four rows the robot works but loses some of the pranks. Which modules go into Lite and into Full is listed in [docs/en/bom.md](docs/en/bom.md). There are no enclosure models in the repository yet.
 
 ## Quick start
 
@@ -81,14 +100,16 @@ Without the modules from the last four rows the robot works but loses some of th
    git clone https://github.com/olerast67/troll-bot.git C:\troll_bot
    cd C:\troll_bot
    python tools/gen_sounds.py
-   pio run -t upload
-   pio run -t uploadfs
+   pio run -e esp32s3_full -t upload
+   pio run -e esp32s3_full -t uploadfs
    pio device monitor
    ```
 
-4. Connect the modules one at a time in the order from [docs/en/first-boot.md](docs/en/first-boot.md). The connection tables are in [docs/en/wiring.md](docs/en/wiring.md). The wheels are connected last. After every module type `selftest` in the serial monitor: it tests the modules and says which wire to check. The commands are described in [docs/en/testing.md](docs/en/testing.md).
+   For the Lite version replace `esp32s3_full` with `esp32s3_lite` in both commands.
+
+4. Connect the modules one at a time in the order from [docs/en/first-boot.md](docs/en/first-boot.md). The connection tables are in [docs/en/wiring.md](docs/en/wiring.md). The wheels are connected last; Lite has none. After every module type `selftest` in the serial monitor: it tests the modules and says which wire to check. The commands are described in [docs/en/testing.md](docs/en/testing.md).
 5. Connect to the Wi-Fi network `TROLL-xxxx` and open `http://192.168.4.1`. The robot shows the network password on its screen and prints it in the log in the line `settings: device password`. The panel login is `troll`, the password is the same. Enter your home network in the settings.
-6. Calibrate the cliff sensors and the touch pads, check the servos and the direction of the motors.
+6. Calibrate the touch pads and check the servos. On Full also calibrate the cliff sensors and check the direction of the motors.
 7. Choose the toxicity level and the quiet hours.
 8. Put the robot on the desk facing you and switch it on. It behaves well for the first 15 minutes.
 
@@ -158,6 +179,6 @@ A prank is one file in `src/pranks/`. It is a class derived from `Prank`: a stat
 1. Declare the class in `src/pranks/pranks.h`.
 2. Write the implementation in `src/pranks/name.cpp`.
 3. Add the object to `src/pranks/registry.cpp`.
-4. Check the prank with the host tests using `pio test -e native`.
+4. Check the prank with the host tests using `pio test -e native -e native_lite`: the first environment builds the Full firmware, the second the Lite one.
 
 The rules, a sample prank and the pull request requirements are in [CONTRIBUTING.md](CONTRIBUTING.md).

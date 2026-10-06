@@ -48,7 +48,7 @@ Every prank derives from `Prank` (`src/core/prank.h`). Override what differs fro
 |---|---|---|
 | `minToxicity()` | 1 | 1 harmless, 2 real trolling, 3 only at full toxicity |
 | `needsOwner()` | true | only when the owner is present; `sneak` sets it to false |
-| `needsWheels()` | false | skipped when wheels are off in settings |
+| `needsWheels()` | false | skipped when wheels are off in settings. A prank that cannot exist without the chassis is compiled only under `#if HAS_WHEELS` (see `cat_mug`); a prank that exists on both robots but moves differently branches on `HAS_WHEELS` inside and returns `HAS_WHEELS != 0` here (see `dodge`) |
 | `makesNoise()` | true | blocked during quiet hours; set to false for silent pranks |
 | `background()` | false | true for a prank that mostly waits and leaves the body free: light reflexes and idle fidgets keep running on top of it and the prank is not aborted by them |
 | `cooldownMs()` | 15 min | minimum time between two runs |
@@ -156,7 +156,7 @@ void YawnLoopPrank::abort(Ctx& c) {
 
 ### 4. Register it
 
-- `src/pranks/registry.cpp`: one static instance and one entry in `s_all[]`. The brain keeps raw pointers, so the objects live in static storage.
+- `src/pranks/registry.cpp`: one static instance and one entry in `s_all[]`. The brain keeps raw pointers, so the objects live in static storage. A chassis-only prank goes inside the `#if HAS_WHEELS` blocks there and its count into `kPrankCount` in `test/test_pranks/test_pranks.cpp`.
 - `ARCHITECTURE.md`, section 6.7: one row in the prank table (name, title, needs, behaviour, toxicity, cooldown).
 - `README.md` and `README.en.md`: one row in the prank table.
 - `docs/pranks.md` and `docs/en/pranks.md`: one row in the prank list and a step-by-step section.
@@ -182,12 +182,12 @@ These are enforced by review, and some by the host build, which has no Arduino a
 
 ## Host tests
 
-The brain and the pranks compile on the PC without any Arduino code. `platformio.ini` has a `native` environment that builds `src/core/` and `src/pranks/` with `-DTROLL_NATIVE=1` and runs Unity tests from `test/`.
+The brain and the pranks compile on the PC without any Arduino code. `platformio.ini` has two host environments that build `src/core/` and `src/pranks/` with `-DTROLL_NATIVE=1` and run Unity tests from `test/`: `native` is the Full robot, `native_lite` adds `-DTROLL_LITE=1`. Both must pass; the Lite build has no `CatMugPrank`, so tests of chassis pranks sit under `#if HAS_WHEELS`.
 
 ```
-pio test -e native
+pio test -e native -e native_lite
 pio test -e native -f test_brain      # one test folder: test_brain or test_pranks
-pio test -e native -v                 # with output
+pio test -e native_lite -v            # the Lite build, with output
 ```
 
 You need a host C++17 compiler on the PATH: gcc or clang on Linux and macOS, MinGW-w64 (MSYS2) on Windows.

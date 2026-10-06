@@ -5,6 +5,7 @@
 
 namespace troll {
 
+#if HAS_WHEELS
 class Motors {
  public:
   void begin();
@@ -21,5 +22,20 @@ class Motors {
   float l_ = 0, r_ = 0;
   bool  moving_ = false;
 };
+#else
+// Lite: no chassis. The same interface with nothing behind it, so the motion controller and
+// main.cpp are written once. begin() logs the fact; everything else is a no-op and the wheels
+// never report "moving".
+class Motors {
+ public:
+  void begin() { log_i("motors: none (Lite build)"); }
+  void drive(float, float) {}
+  void stop() {}
+  void brake() {}
+  bool moving() const { return false; }
+  float left() const { return 0; }
+  float right() const { return 0; }
+};
+#endif
 
 }  // namespace troll

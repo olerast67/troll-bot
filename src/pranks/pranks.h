@@ -5,6 +5,10 @@
 // c.now, c.rng, Timer and the IRobot interfaces; config.h supplies the thresholds.
 // Every prank is an explicit state machine (enum Step) driven from update() at 50 Hz:
 // no blocking, no heap, no statics that leak between runs — start() resets everything.
+//
+// Build variants (config.h): a prank that cannot exist without the chassis (cat_mug, edge_peek,
+// sneak) is compiled only with HAS_WHEELS. dodge and phone_vib exist in both variants and branch
+// on HAS_WHEELS inside. Everything else is the same code on both robots.
 #include <stdint.h>
 #include "config.h"
 #include "core/prank.h"
@@ -89,6 +93,7 @@ inline Poll pollManeuver(const Ctx& c, uint32_t issuedAt, uint32_t maxMs) {
 
 }  // namespace pu
 
+#if HAS_WHEELS
 // ---------------------------------------------------------------- cat_mug
 // Drive to the desk edge, follow it to the mug, look the owner in the eye, push.
 class CatMugPrank final : public Prank {
@@ -116,6 +121,7 @@ class CatMugPrank final : public Prank {
   bool     failed_ = false;
   Timer    t_;
 };
+#endif  // HAS_WHEELS
 
 // ---------------------------------------------------------------- smoke_det
 // The dying-battery smoke alarm chirp, once every 1–3 minutes, face perfectly neutral.
@@ -166,12 +172,13 @@ class NearRhythmPrank final : public Prank {
 };
 
 // ---------------------------------------------------------------- phone_vib
-// The wheels buzz like a phone on the desk. Two or three bursts, innocent face.
+// A phone on vibrate, on the desk. Two or three bursts, innocent face.
+// Full: the wheels buzz (Wiggle). Lite: the head and the ears jitter over a low buzzer hum.
 class PhoneVibPrank final : public Prank {
  public:
   const char* name() const override { return "phone_vib"; }
   const char* title() const override { return "Телефон жужжит"; }   // fits PrankStat::title[32] in UTF-8
-  bool     needsWheels() const override { return true; }
+  bool     needsWheels() const override { return HAS_WHEELS != 0; }
   uint32_t cooldownMs() const override { return 20u * 60u * 1000u; }
   float score(const Ctx& c) const override;
   void  start(Ctx& c) override;
@@ -181,9 +188,11 @@ class PhoneVibPrank final : public Prank {
  private:
   enum class Step : uint8_t { Burst, Gap, Hold, Done };
   void startBurst(Ctx& c);
+  void jitter(Ctx& c);
   Step    step_ = Step::Done;
-  Timer   t_;
+  Timer   t_, jit_;
   uint8_t burst_ = 0, bursts_ = 0;
+  bool    flip_ = false;
 };
 
 // ---------------------------------------------------------------- play_dead
@@ -207,6 +216,7 @@ class PlayDeadPrank final : public Prank {
   bool  tofArmed_ = false, touchWas_ = false;
 };
 
+#if HAS_WHEELS
 // ---------------------------------------------------------------- edge_peek
 // Nose over the edge of the desk, a long suspicious look at the owner, then back off, smug.
 class EdgePeekPrank final : public Prank {
@@ -231,6 +241,7 @@ class EdgePeekPrank final : public Prank {
   bool     overEdge_ = false, failed_ = false;
   Timer    t_, track_;
 };
+#endif  // HAS_WHEELS
 
 // ---------------------------------------------------------------- stare
 // Just stares. No blinking, no glances, 40–90 seconds. Then looks away and sighs.
@@ -254,12 +265,13 @@ class StarePrank final : public Prank {
 
 // ---------------------------------------------------------------- dodge
 // Armed for a few minutes: a hand comes for the robot — it jumps back and blows a raspberry.
+// Full: a Dodge maneuver on the wheels. Lite: the head jerks away, ears back, same face and sound.
 class DodgePrank final : public Prank {
  public:
   const char* name() const override { return "dodge"; }
   bool     background() const override { return true; }
   const char* title() const override { return "Уворачивается"; }
-  bool     needsWheels() const override { return true; }
+  bool     needsWheels() const override { return HAS_WHEELS != 0; }
   uint32_t cooldownMs() const override { return 30u * 60u * 1000u; }
   uint32_t reactionWindowMs() const override { return 330000; }
   float score(const Ctx& c) const override;
@@ -353,6 +365,7 @@ class FakeNotifPrank final : public Prank {
   uint8_t  count_ = 0, target_ = 0;
 };
 
+#if HAS_WHEELS
 // ---------------------------------------------------------------- sneak
 // Only while the owner is away: wanders a bit, then turns back to where the owner sits and
 // freezes with the most innocent face it has. "Who, me? I have been here the whole time."
@@ -377,6 +390,7 @@ class SneakPrank final : public Prank {
   Step     step_ = Step::Done;
   uint32_t absentAt_ = 0, stepAt_ = 0, wanderMaxMs_ = 0;
 };
+#endif  // HAS_WHEELS
 
 // ---------------------------------------------------------------- no_off
 // Only via the fake power button (brain forcePrank). Three presses, three stages of refusal.
@@ -401,6 +415,100 @@ class NoOffPrank final : public Prank {
   bool     prevBtn_ = false;
   uint8_t  presses_ = 0;
   uint32_t startedAt_ = 0;
+};
+
+// ---------------------------------------------------------------- clock
+// False alarm. At a random moment the face turns into a huge countdown, 10..0, one tick per
+// second, the Scheming squint on. Zero. Nothing happens. Innocent face. Works on both variants.
+class ClockPrank final : public Prank {
+ public:
+  const char* name() const override { return "clock"; }
+  const char* title() const override { return "Ложная тревога"; }
+  uint32_t cooldownMs() const override { return 30u * 60u * 1000u; }
+  uint32_t reactionWindowMs() const override { return 90000; }
+  float score(const Ctx& c) const override;
+  void  start(Ctx& c) override;
+  bool  update(Ctx& c) override;
+  void  abort(Ctx& c) override;
+
+ private:
+  enum class Step : uint8_t { Wait, Glance, Count, Nothing, Innocent, Done };
+  void showDigit(Ctx& c);
+  Step    step_ = Step::Done;
+  Timer   t_;
+  int8_t  digit_ = 0;
+};
+
+// ---------------------------------------------------------------- whisper
+// In a quiet room the robot mumbles at the edge of hearing (BlaBla at a tiny volume) and shuts
+// up the moment the owner leans in or touches it. Three to five times. Both variants.
+class WhisperPrank final : public Prank {
+ public:
+  const char* name() const override { return "whisper"; }
+  const char* title() const override { return "Шепчет"; }
+  bool     background() const override { return true; }
+  uint32_t cooldownMs() const override { return 40u * 60u * 1000u; }
+  uint32_t reactionWindowMs() const override { return 6u * 60u * 1000u; }
+  float score(const Ctx& c) const override;
+  void  start(Ctx& c) override;
+  bool  update(Ctx& c) override;
+  void  abort(Ctx& c) override;
+
+ private:
+  enum class Step : uint8_t { Gap, Mumbling, Caught, Finish, Done };
+  bool ownerComes(const Ctx& c) const;
+  void hush(Ctx& c, bool caught);
+  void restoreVolume(Ctx& c);
+  Step     step_ = Step::Done;
+  Timer    t_, end_;
+  float    savedVolume_ = 0;
+  bool     quiet_ = false;       // the speaker volume is lowered right now
+  uint8_t  mumbles_ = 0, target_ = 0;
+};
+
+// ---------------------------------------------------------------- judge
+// The owner has been talking for a while (on the phone, to somebody, to the robot). The head
+// turns to them slowly, the Suspicious side-eye holds, then a long sigh and a look away.
+class JudgePrank final : public Prank {
+ public:
+  const char* name() const override { return "judge"; }
+  const char* title() const override { return "Осуждает"; }
+  bool     background() const override { return true; }
+  uint32_t cooldownMs() const override { return 30u * 60u * 1000u; }
+  uint32_t reactionWindowMs() const override { return 6u * 60u * 1000u; }
+  float score(const Ctx& c) const override;
+  void  start(Ctx& c) override;
+  bool  update(Ctx& c) override;
+  void  abort(Ctx& c) override;
+
+ private:
+  enum class Step : uint8_t { Listen, Turn, Hold, Sigh, Done };
+  Step     step_ = Step::Done;
+  Timer    t_, end_;
+  uint32_t talkSince_ = 0, silentAt_ = 0;
+  bool     talking_ = false;
+};
+
+// ---------------------------------------------------------------- gift (New Year pack)
+// Only with Settings::packNewYear. Counts the days to New Year on the screen (real clock), and
+// at a random moment plays Jingle with the Evil grin: no presents this year. Both variants.
+class GiftPrank final : public Prank {
+ public:
+  const char* name() const override { return "gift"; }
+  const char* title() const override { return "Без подарков"; }   // fits PrankStat::title[32] in UTF-8
+  uint32_t cooldownMs() const override { return 30u * 60u * 1000u; }
+  uint32_t reactionWindowMs() const override { return 3u * 60u * 1000u; }
+  float score(const Ctx& c) const override;
+  void  start(Ctx& c) override;
+  bool  update(Ctx& c) override;
+  void  abort(Ctx& c) override;
+
+ private:
+  enum class Step : uint8_t { Countdown, Wait, Payoff, Finish, Done };
+  bool showCountdown(Ctx& c);
+  Step    step_ = Step::Done;
+  Timer   t_;
+  uint8_t payoffs_ = 0, target_ = 0;
 };
 
 }  // namespace troll

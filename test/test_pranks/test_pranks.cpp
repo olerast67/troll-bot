@@ -1,4 +1,7 @@
-// Troll Bot — host tests for the 13 real pranks (PlatformIO Unity, `pio test -e native`).
+// Troll Bot — host tests for the real pranks (PlatformIO Unity, `pio test -e native` for the
+// Full robot, `pio test -e native_lite` for the Lite robot without the chassis). The chassis
+// pranks and the wheel branches of dodge / phone_vib are tested only with HAS_WHEELS; the Lite
+// branches only without it; everything else runs in both configurations.
 //
 // The pranks run against the simulated body from test/common/sim_robot.h at 50 Hz simulated
 // ticks. Two rigs:
@@ -27,6 +30,7 @@ namespace {
 
 constexpr uint32_t kSec = 1000u;
 constexpr uint32_t kMin = 60u * kSec;
+constexpr int      kPrankCount = HAS_WHEELS ? 17 : 14;   // registry.cpp
 
 char g_msg[240];
 const char* msg(const char* fmt, ...) {
@@ -405,14 +409,25 @@ void tearDown(void) {
 
 // ================================================================ registry
 
-static void test_registry_has_13_valid_pranks(void) {
+static void test_registry_has_valid_pranks(void) {
   MockRobot rob;
   Settings cfg;
   Rng rng;
   rng.next = TestRng::next;
   Brain brain(rob.api, cfg, rng);
-  TEST_ASSERT_EQUAL_INT(13, registerAllPranks(brain));
-  TEST_ASSERT_EQUAL_INT(13, brain.prankCount());
+  TEST_ASSERT_EQUAL_INT(kPrankCount, registerAllPranks(brain));
+  TEST_ASSERT_EQUAL_INT(kPrankCount, brain.prankCount());
+  // The chassis pranks exist only on the Full robot; the rest is the same on both.
+  TEST_ASSERT_EQUAL_INT(HAS_WHEELS ? 1 : 0, brain.findPrank("cat_mug") != nullptr ? 1 : 0);
+  TEST_ASSERT_EQUAL_INT(HAS_WHEELS ? 1 : 0, brain.findPrank("edge_peek") != nullptr ? 1 : 0);
+  TEST_ASSERT_EQUAL_INT(HAS_WHEELS ? 1 : 0, brain.findPrank("sneak") != nullptr ? 1 : 0);
+  for (const char* n : {"dodge", "phone_vib", "clock", "whisper", "judge", "gift", "no_off"}) {
+    TEST_ASSERT_NOT_NULL_MESSAGE(brain.findPrank(n), n);
+  }
+  // In the Lite build no registered prank asks for wheels.
+  for (uint8_t i = 0; i < brain.prankCount(); ++i) {
+    if (!HAS_WHEELS) TEST_ASSERT_FALSE_MESSAGE(brain.prank(i)->needsWheels(), brain.prank(i)->name());
+  }
   TEST_ASSERT_EQUAL_INT_MESSAGE(0, registerAllPranks(brain), "a second registration must add nothing");
 
   const size_t titleCap = sizeof(PrankStat::title);
@@ -446,17 +461,20 @@ static void test_registry_has_13_valid_pranks(void) {
   brain.begin(1000);
   static Telemetry tm;
   brain.telemetry(tm, 1000);
-  TEST_ASSERT_EQUAL_INT(13, tm.prankCount);
+  TEST_ASSERT_EQUAL_INT(kPrankCount, tm.prankCount);
   for (uint8_t i = 0; i < tm.prankCount; ++i) {
     TEST_ASSERT_EQUAL_STRING(brain.prank(i)->name(), tm.pranks[i].name);
     TEST_ASSERT_EQUAL_STRING(brain.prank(i)->title(), tm.pranks[i].title);
   }
   // Every face caption fits the overlay buffer of the face (47 bytes).
   const char* caps[] = {strings::CAP_SERIOUSLY, strings::CAP_OOPS, strings::CAP_NOT_ME,
-                        strings::CAP_OI, strings::CAP_NOPE};
+                        strings::CAP_OI, strings::CAP_NOPE, strings::CAP_NO_GIFTS, strings::CAP_NY_TODAY};
   for (const char* c : caps) TEST_ASSERT_TRUE(strlen(c) <= 47);
+  // The longest New Year countdown caption ("до Нового года 365 дн.") fits too.
+  TEST_ASSERT_TRUE(strlen(strings::CAP_NY_PREFIX) + strlen("365 дн.") <= 47);
 }
 
+#if HAS_WHEELS
 // ================================================================ cat_mug
 
 static void test_cat_mug_pushes_the_mug(void) {
@@ -558,6 +576,7 @@ static void test_cat_mug_film_and_chaos(void) {
   checkFilmFaster<CatMugPrank>(nullptr, 90 * kSec, 90 * kSec);
   chaos<CatMugPrank>(2 * kMin, 2 * kMin);
 }
+#endif  // HAS_WHEELS
 
 // ================================================================ smoke_det
 
@@ -683,6 +702,7 @@ static void test_near_rhythm_abort_film_chaos(void) {
 static void test_phone_vib_buzzes_innocently(void) {
   Rig& r = newRig();
   const uint32_t took = playThrough<PhoneVibPrank>(r, nullptr, false, 15 * kSec);
+#if HAS_WHEELS
   const int bursts = r.count(man(Maneuver::Wiggle));
   TEST_ASSERT_TRUE(bursts >= 2 && bursts <= 3);
   ASSERT_ORDER(r, expr(Expression::Innocent), man(Maneuver::Wiggle), man(Maneuver::Wiggle),
@@ -694,11 +714,46 @@ static void test_phone_vib_buzzes_innocently(void) {
     }
   }
   TEST_ASSERT_TRUE(r.rob.motion.wheelMs <= 3 * 600 + 100);
+  TEST_ASSERT_EQUAL_INT(0, r.rob.trace.countAct(Act::Tone));
+#else
+  // Lite: no wheels at all; the "vibration" is a buzzer hum under a head / ear shiver.
+  const Step hum{Act::Tone, PHONE_VIB_BUZZ_HZ};
+  const int bursts = r.count(hum);
+  TEST_ASSERT_TRUE(bursts >= 2 && bursts <= 3);
+  ASSERT_ORDER(r, expr(Expression::Innocent), hum, hum, expr(Expression::Neutral));
+  ASSERT_NEVER(r, man(Maneuver::Wiggle));
+  TEST_ASSERT_EQUAL_INT(0, r.rob.trace.countAct(Act::ManeuverStart));
+  TEST_ASSERT_EQUAL_UINT32(0, r.rob.motion.wheelMs);
+  for (const Rec& rec : r.rob.trace.recs) {
+    if (rec.act == Act::Tone) TEST_ASSERT_TRUE(rec.param >= 300.f && rec.param <= 600.f);
+  }
+  TEST_ASSERT_TRUE(fabsf(r.rob.motion.headPos) < 0.01f);      // back to centre at the end
+#endif
   TEST_ASSERT_EQUAL_INT(0, r.rob.trace.countAct(Act::Sound));
   TEST_ASSERT_TRUE(took < 8 * kSec);
   checkBody(r, "happy path", false);
 }
 
+#if !HAS_WHEELS
+static void test_phone_vib_lite_shivers_the_head(void) {
+  Rig& r = newRig();
+  PhoneVibPrank& p = make<PhoneVibPrank>();
+  r.start(p);
+  // During a burst the head is off centre and the ears differ: the shiver is visible.
+  bool moved = false, earsDiffer = false;
+  for (int i = 0; i < 15 && r.running; ++i) {
+    r.tick();
+    moved = moved || fabsf(r.rob.motion.headPos) > 0.01f;
+    earsDiffer = earsDiffer || fabsf(r.rob.motion.earL - r.rob.motion.earR) > 0.05f;
+  }
+  TEST_ASSERT_TRUE(moved);
+  TEST_ASSERT_TRUE(earsDiffer);
+  r.runToEnd(15 * kSec);
+  checkBody(r, "lite shiver", false);
+}
+#endif
+
+#if HAS_WHEELS
 static void test_phone_vib_without_wheels(void) {
   Rig& r = newRig();
   const uint32_t took = playThrough<PhoneVibPrank>(
@@ -708,6 +763,7 @@ static void test_phone_vib_without_wheels(void) {
   ASSERT_ORDER(r, expr(Expression::Innocent), expr(Expression::Neutral));
   checkBody(r, "wiggle refused", false);
 }
+#endif  // HAS_WHEELS
 
 static void test_phone_vib_abort_film_chaos(void) {
   abortSweep<PhoneVibPrank>(nullptr, {0, 20, 100, 200, 300, 500, 700, 900, 1200, 1500, 2000, 2500});
@@ -795,6 +851,7 @@ static void test_play_dead_abort_film_chaos(void) {
   chaos<PlayDeadPrank>(9 * kMin, 40 * kSec);
 }
 
+#if HAS_WHEELS
 // ================================================================ edge_peek
 
 static void test_edge_peek_stares_from_the_edge(void) {
@@ -850,6 +907,7 @@ static void test_edge_peek_abort_film_chaos(void) {
   checkFilmFaster<EdgePeekPrank>(nullptr, 60 * kSec, 60 * kSec);
   chaos<EdgePeekPrank>(90 * kSec, 90 * kSec);
 }
+#endif  // HAS_WHEELS
 
 // ================================================================ stare
 
@@ -902,11 +960,30 @@ void handAt(Rig& x, uint32_t at) {
 
 static void test_dodge_jumps_back_from_the_hand(void) {
   Rig& r = newRig();
+#if HAS_WHEELS
   const uint32_t took = playThrough<DodgePrank>(r, [](Rig& x) { handAt(x, 5 * kSec); }, false, 6 * kMin);
   TEST_ASSERT_EQUAL_INT(1, r.count(man(Maneuver::Dodge)));
   ASSERT_ORDER(r, expr(Expression::Mocking), snd(Sound::Raspberry), ges(Gesture::TailFlick),
                man(Maneuver::Dodge), manDone(Maneuver::Dodge), expr(Expression::Neutral));
   const uint32_t at = r.times(man(Maneuver::Dodge))[0];
+#else
+  // Lite: the same face and sound, but the head jerks away instead of the wheels.
+  DodgePrank& p = make<DodgePrank>();
+  r.ownerHeading = 30;                        // the owner sits a little to the right
+  handAt(r, 5 * kSec);
+  r.start(p);
+  TEST_ASSERT_TRUE(r.runUntil(snd(Sound::Raspberry), 10 * kSec));
+  r.runFor(40);
+  TEST_ASSERT_TRUE_MESSAGE(fabsf(r.rob.motion.headPos) > 0.5f, "the head did not jerk");
+  TEST_ASSERT_TRUE(r.rob.motion.headPos < 0);     // away from the owner's side
+  TEST_ASSERT_TRUE(r.rob.motion.earL < 0.05f && r.rob.motion.earR < 0.05f);   // ears flat
+  const uint32_t took = r.runToEnd(6 * kMin);
+  TEST_ASSERT_EQUAL_INT(0, r.rob.trace.countAct(Act::ManeuverStart));
+  ASSERT_ORDER(r, expr(Expression::Mocking), snd(Sound::Raspberry), ges(Gesture::TailFlick),
+               expr(Expression::Neutral));
+  TEST_ASSERT_TRUE(fabsf(r.rob.motion.headPos) < 0.01f);
+  const uint32_t at = r.times(snd(Sound::Raspberry))[0];
+#endif
   TEST_ASSERT_TRUE(at >= 5 * kSec && at <= 5 * kSec + 800);
   TEST_ASSERT_TRUE(took >= 3 * kMin && took <= 5 * kMin + 5 * kSec);
   checkBody(r, "one hand", false);
@@ -917,8 +994,13 @@ static void test_dodge_at_most_five_times(void) {
   const uint32_t took = playThrough<DodgePrank>(r, [](Rig& x) {
     for (uint32_t i = 0; i < 8; ++i) handAt(x, 5 * kSec + i * 10 * kSec);
   }, false, 6 * kMin);
+#if HAS_WHEELS
   TEST_ASSERT_EQUAL_INT(5, r.count(man(Maneuver::Dodge)));
+#else
+  TEST_ASSERT_EQUAL_INT(0, r.rob.trace.countAct(Act::ManeuverStart));
+#endif
   TEST_ASSERT_EQUAL_INT(5, r.count(snd(Sound::Raspberry)));
+  TEST_ASSERT_EQUAL_INT(5, r.count(expr(Expression::Mocking)));
   TEST_ASSERT_TRUE_MESSAGE(took < 60 * kSec, "the prank must end after the fifth dodge");
   checkBody(r, "five hands", false);
 }
@@ -937,6 +1019,8 @@ static void test_dodge_no_hand_and_no_wheels(void) {
     x.rob.publish();
   }, false, 6 * kMin);
   ASSERT_NEVER(s, man(Maneuver::Dodge));
+  ASSERT_NEVER(s, snd(Sound::Raspberry));
+#if HAS_WHEELS
   // The maneuver is refused or fails: it still mocks, and still ends.
   for (int k = 0; k < 2; ++k) {
     Rig& q = newRig();
@@ -948,6 +1032,7 @@ static void test_dodge_no_hand_and_no_wheels(void) {
     ASSERT_ORDER(q, expr(Expression::Mocking), snd(Sound::Raspberry), expr(Expression::Neutral));
     checkBody(q, "dodge refused / failed", false);
   }
+#endif
 }
 
 static void test_dodge_abort_film_chaos(void) {
@@ -957,12 +1042,21 @@ static void test_dodge_abort_film_chaos(void) {
   DodgePrank& p = make<DodgePrank>();
   handAt(r, 5 * kSec);
   r.start(p);
+#if HAS_WHEELS
   TEST_ASSERT_TRUE(r.runUntil(man(Maneuver::Dodge), 10 * kSec));
   r.runFor(100);
   TEST_ASSERT_TRUE(r.rob.motion.motorsBusy());
   r.abortNow();
   r.rob.step();
   TEST_ASSERT_FALSE(r.rob.motion.motorsBusy());
+#else
+  TEST_ASSERT_TRUE(r.runUntil(snd(Sound::Raspberry), 10 * kSec));
+  r.runFor(100);
+  TEST_ASSERT_TRUE(fabsf(r.rob.motion.headPos) > 0.5f);
+  r.abortNow();
+  r.rob.step();
+  TEST_ASSERT_TRUE(fabsf(r.rob.motion.headPos) < 0.01f);   // abort() brings the head back
+#endif
   checkBody(r, "abort in the jump", true);
   checkFilmFaster<DodgePrank>(hand, 6 * kMin, 70 * kSec);
   chaos<DodgePrank>(6 * kMin, 70 * kSec);
@@ -1144,6 +1238,7 @@ static void test_fake_notif_abort_film_chaos(void) {
   TEST_ASSERT_TRUE(r.count(snd(Sound::Notification)) >= 2);
 }
 
+#if HAS_WHEELS
 // ================================================================ sneak
 
 namespace {
@@ -1244,6 +1339,7 @@ static void test_sneak_abort_film_chaos(void) {
   ASSERT_ORDER(f, man(Maneuver::Wander), man(Maneuver::TurnToHeading), expr(Expression::Innocent));
   chaos<SneakPrank>(4 * kMin, 30 * kSec);
 }
+#endif  // HAS_WHEELS
 
 // ================================================================ no_off
 
@@ -1329,6 +1425,286 @@ static void test_no_off_abort_film_chaos(void) {
   chaos<NoOffPrank>(10 * kMin, 10 * kMin);
 }
 
+// ================================================================ clock
+
+static void test_clock_counts_down_and_nothing_happens(void) {
+  Rig& r = newRig();
+  const uint32_t took = playThrough<ClockPrank>(r, nullptr, false, 90 * kSec);
+  // 10..0 = eleven digits with a tick each, then the digits go away and the face is innocence.
+  TEST_ASSERT_EQUAL_INT(CLOCK_COUNT_FROM + 1, r.count(snd(Sound::Tick)));
+  TEST_ASSERT_EQUAL_INT(CLOCK_COUNT_FROM + 2, r.rob.trace.countAct(Act::Text));   // + the clearing ""
+  TEST_ASSERT_EQUAL_STRING("10", r.rob.trace.textOf(0));
+  TEST_ASSERT_EQUAL_STRING("0", r.rob.trace.textOf(CLOCK_COUNT_FROM));
+  TEST_ASSERT_EQUAL_STRING("", r.rob.trace.textOf(CLOCK_COUNT_FROM + 1));
+  ASSERT_ORDER(r, ges(Gesture::LookAtOwner), expr(Expression::Scheming), snd(Sound::Tick),
+               snd(Sound::Tick), expr(Expression::Innocent), ges(Gesture::EarsUp), expr(Expression::Neutral));
+  // The ticks come one second apart.
+  const std::vector<uint32_t> ticks = r.times(snd(Sound::Tick));
+  for (size_t i = 1; i < ticks.size(); ++i) {
+    TEST_ASSERT_UINT32_WITHIN(40, CLOCK_TICK_MS, ticks[i] - ticks[i - 1]);
+  }
+  // Nothing else happened: no scream, no flash, no maneuver, no other sound.
+  TEST_ASSERT_EQUAL_INT(CLOCK_COUNT_FROM + 1, r.rob.trace.countAct(Act::Sound));
+  TEST_ASSERT_EQUAL_INT(0, r.rob.trace.countAct(Act::Flash));
+  TEST_ASSERT_EQUAL_INT(0, r.rob.trace.countAct(Act::ManeuverStart));
+  TEST_ASSERT_TRUE(took >= 10 * kSec + 11 * kSec && took <= 60 * kSec + 20 * kSec);
+  TEST_ASSERT_TRUE(r.rob.face.idle);
+  checkBody(r, "false alarm", false);
+}
+
+static void test_clock_needs_the_owner_in_view(void) {
+  Rig& r = newRig();
+  ClockPrank& p = make<ClockPrank>();
+  const auto score = [&]() { Ctx c = r.ctx(); return p.score(c); };
+  TEST_ASSERT_TRUE(score() > 0);
+  r.rob.world.owner(false);
+  r.rob.publish();
+  TEST_ASSERT_EQUAL_FLOAT(0.f, score());
+  r.rob.world.owner(true, 400);                 // too far to read the digits
+  r.rob.publish();
+  TEST_ASSERT_EQUAL_FLOAT(0.f, score());
+  r.rob.world.owner(true, 80);
+  r.rob.publish();
+  r.quietHours = true;                          // the ticks are noise
+  TEST_ASSERT_EQUAL_FLOAT(0.f, score());
+}
+
+static void test_clock_abort_film_chaos(void) {
+  abortSweep<ClockPrank>(nullptr, {0, 20, 2000, 9000, 12000, 15000, 20000, 30000, 60000, 75000});
+  // After an abort in the middle of the countdown the digits are gone.
+  Rig& r = newRig();
+  ClockPrank& p = make<ClockPrank>();
+  r.start(p);
+  TEST_ASSERT_TRUE(r.runUntil(snd(Sound::Tick), 70 * kSec));
+  r.runFor(2500);
+  r.abortNow();
+  TEST_ASSERT_EQUAL_STRING("", r.rob.face.lastText);
+  TEST_ASSERT_TRUE(r.rob.face.idle);
+  checkBody(r, "abort mid-count", true);
+  // Film mode counts from 3 and waits a second instead of up to a minute.
+  Rig& f = newRig();
+  const uint32_t film = playThrough<ClockPrank>(f, nullptr, true, 30 * kSec);
+  TEST_ASSERT_EQUAL_INT(CLOCK_COUNT_FILM_FROM + 1, f.count(snd(Sound::Tick)));
+  TEST_ASSERT_TRUE(film < 10 * kSec);
+  checkFilmFaster<ClockPrank>(nullptr, 90 * kSec, 30 * kSec);
+  chaos<ClockPrank>(90 * kSec, 30 * kSec);
+}
+
+// ================================================================ whisper
+
+static void test_whisper_mumbles_and_hushes_when_caught(void) {
+  Rig& r = newRig();
+  WhisperPrank& p = make<WhisperPrank>();
+  r.start(p);
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, WHISPER_VOLUME, r.rob.audio.volume);   // barely audible
+  TEST_ASSERT_TRUE(r.runUntil(snd(Sound::BlaBla), 30 * kSec));
+  // The owner leans in to make it out: silence at once, innocent face.
+  r.runFor(200);
+  r.rob.world.raw.tofMm = 120;
+  r.rob.publish();
+  r.tick();
+  r.tick();
+  TEST_ASSERT_EQUAL_INT(1, r.rob.trace.countAct(Act::AudioStop));
+  TEST_ASSERT_EQUAL_INT((int)Expression::Innocent, (int)r.rob.face.cur);
+  TEST_ASSERT_FALSE(r.rob.audio.busy());
+  r.rob.world.raw.tofMm = TOF_NONE_MM;
+  r.rob.publish();
+  const uint32_t took = r.runToEnd(6 * kMin);
+  const int mumbles = r.count(snd(Sound::BlaBla));
+  TEST_ASSERT_TRUE(mumbles >= WHISPER_MUMBLES_MIN && mumbles <= WHISPER_MUMBLES_MAX);
+  TEST_ASSERT_EQUAL_INT(0, r.count(ges(Gesture::Yap)));             // a whisper, not a yap
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, r.cfg.volume, r.rob.audio.volume);   // volume restored
+  TEST_ASSERT_TRUE(took < 5 * kMin + 10 * kSec);
+  checkBody(r, "whisper", false);
+  // A touch catches it too.
+  Rig& t = newRig();
+  WhisperPrank& q = make<WhisperPrank>();
+  t.start(q);
+  TEST_ASSERT_TRUE(t.runUntil(snd(Sound::BlaBla), 30 * kSec));
+  t.rob.world.raw.touch[0] = true;
+  t.rob.publish();
+  t.tick();
+  TEST_ASSERT_EQUAL_INT(1, t.rob.trace.countAct(Act::AudioStop));
+  TEST_ASSERT_EQUAL_INT((int)Expression::Innocent, (int)t.rob.face.cur);
+}
+
+static void test_whisper_needs_a_quiet_room(void) {
+  Rig& r = newRig();
+  WhisperPrank& p = make<WhisperPrank>();
+  const auto score = [&]() { Ctx c = r.ctx(); return p.score(c); };
+  TEST_ASSERT_TRUE(score() > 0);
+  r.rob.world.raw.talking = true;
+  r.rob.world.raw.micEnvelope = 350;
+  r.rob.publish();
+  TEST_ASSERT_EQUAL_FLOAT(0.f, score());
+  // Mumbles wait while the owner is already close.
+  Rig& n = newRig();
+  n.rob.world.owner(true, 40);
+  n.rob.publish();
+  WhisperPrank& q = make<WhisperPrank>();
+  n.start(q);
+  n.runFor(40 * kSec);
+  ASSERT_NEVER(n, snd(Sound::BlaBla));
+}
+
+static void test_whisper_abort_film_chaos(void) {
+  abortSweep<WhisperPrank>(nullptr, {0, 20, 3000, 8000, 15000, 30000, 60000, 120000});
+  // abort() puts the volume back whatever the step.
+  Rig& r = newRig();
+  WhisperPrank& p = make<WhisperPrank>();
+  r.start(p);
+  TEST_ASSERT_TRUE(r.runUntil(snd(Sound::BlaBla), 30 * kSec));
+  r.abortNow();
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, r.cfg.volume, r.rob.audio.volume);
+  TEST_ASSERT_TRUE(r.rob.trace.countAct(Act::AudioStop) >= 1);
+  checkBody(r, "abort while mumbling", true);
+  checkFilmFaster<WhisperPrank>(nullptr, 6 * kMin, 60 * kSec);
+  chaos<WhisperPrank>(6 * kMin, 60 * kSec);
+}
+
+// ================================================================ judge
+
+static void test_judge_turns_after_a_long_talk(void) {
+  Rig& r = newRig();
+  r.ownerHeading = 30;                         // the owner sits to the right
+  JudgePrank& p = make<JudgePrank>();
+  r.rob.world.talkBetween(2 * kSec, 40 * kSec);
+  r.start(p);
+  TEST_ASSERT_TRUE(r.runUntil(ges(Gesture::EarsBack), 60 * kSec));
+  const uint32_t turnAt = r.times(expr(Expression::Suspicious))[0];
+  TEST_ASSERT_TRUE(turnAt >= 2 * kSec + JUDGE_TALK_MS && turnAt <= 2 * kSec + JUDGE_TALK_MS + kSec);
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, 0.5f, r.rob.motion.headPos);   // head on the owner
+  TEST_ASSERT_FALSE(r.rob.face.idle);
+  const uint32_t took = r.runToEnd(60 * kSec);
+  ASSERT_ORDER(r, expr(Expression::Suspicious), ges(Gesture::EarsBack), snd(Sound::Sigh),
+               ges(Gesture::LookAway), expr(Expression::Bored), expr(Expression::Neutral));
+  TEST_ASSERT_TRUE(took >= 2 * kSec + JUDGE_TALK_MS + 4 * kSec);
+  TEST_ASSERT_TRUE(r.rob.face.idle);
+  checkBody(r, "judged", false);
+}
+
+static void test_judge_short_talk_is_forgiven(void) {
+  // Twelve seconds of talk, then silence: no verdict, the prank ends by itself.
+  Rig& r = newRig();
+  const uint32_t took = playThrough<JudgePrank>(r, [](Rig& x) { x.rob.world.talkBetween(2 * kSec, 14 * kSec); },
+                                                false, 7 * kMin);
+  ASSERT_NEVER(r, expr(Expression::Suspicious));
+  ASSERT_NEVER(r, snd(Sound::Sigh));
+  TEST_ASSERT_TRUE(took >= 3 * kMin && took <= 6 * kMin + kSec);
+  checkBody(r, "short talk", false);
+  // Two spells with a pause longer than the reset: neither reaches 20 s.
+  Rig& s = newRig();
+  playThrough<JudgePrank>(s, [](Rig& x) {
+    x.rob.world.talkBetween(2 * kSec, 14 * kSec);
+    x.rob.world.talkBetween(20 * kSec, 32 * kSec);
+  }, false, 7 * kMin);
+  ASSERT_NEVER(s, expr(Expression::Suspicious));
+  // A one-second breath inside the talk is forgiven: the count goes on.
+  Rig& t = newRig();
+  playThrough<JudgePrank>(t, [](Rig& x) {
+    x.rob.world.talkBetween(2 * kSec, 14 * kSec);
+    x.rob.world.talkBetween(15 * kSec, 40 * kSec);
+  }, false, 7 * kMin);
+  TEST_ASSERT_EQUAL_INT(1, t.count(expr(Expression::Suspicious)));
+  // Quiet hours: the side-eye yes, the sigh no.
+  Rig& q = newRig();
+  q.quietHours = true;
+  playThrough<JudgePrank>(q, [](Rig& x) { x.rob.world.talkBetween(2 * kSec, 40 * kSec); }, false, 7 * kMin);
+  TEST_ASSERT_EQUAL_INT(1, q.count(expr(Expression::Suspicious)));
+  ASSERT_NEVER(q, snd(Sound::Sigh));
+}
+
+static void test_judge_abort_film_chaos(void) {
+  const Setup talk = [](Rig& x) { x.rob.world.talkBetween(2 * kSec, 40 * kSec); };
+  abortSweep<JudgePrank>(talk, {0, 20, 5000, 21000, 22500, 24000, 27000, 31000, 33000});
+  Rig& r = newRig();
+  r.ownerHeading = 30;
+  JudgePrank& p = make<JudgePrank>();
+  talk(r);
+  r.start(p);
+  TEST_ASSERT_TRUE(r.runUntil(ges(Gesture::EarsBack), 60 * kSec));
+  r.abortNow();
+  TEST_ASSERT_TRUE(fabsf(r.rob.motion.headPos) < 0.01f);
+  checkBody(r, "abort while judging", true);
+  checkFilmFaster<JudgePrank>(talk, 60 * kSec, 20 * kSec);
+  chaos<JudgePrank>(7 * kMin, 40 * kSec);
+}
+
+// ================================================================ gift (New Year pack)
+
+namespace {
+void packOn(Rig& x, int32_t toNewYear) {
+  x.cfg.packNewYear = true;
+  x.rob.comms.toNewYear = toNewYear;
+}
+}  // namespace
+
+static void test_gift_counts_the_days_and_cancels_the_presents(void) {
+  Rig& r = newRig();
+  const uint32_t took = playThrough<GiftPrank>(r, [](Rig& x) { packOn(x, 5 * 86400 + 3600); }, false, 4 * kMin);
+  TEST_ASSERT_EQUAL_STRING("до Нового года 5 дн.", r.rob.trace.textOf(0));
+  TEST_ASSERT_EQUAL_STRING(strings::CAP_NO_GIFTS, r.rob.trace.textOf(1));
+  ASSERT_ORDER(r, expr(Expression::Pleased), ges(Gesture::LookAtOwner), anyText(), expr(Expression::Neutral),
+               snd(Sound::Jingle), expr(Expression::Evil), ges(Gesture::TailWag), expr(Expression::Neutral));
+  const int bells = r.count(snd(Sound::Jingle));
+  TEST_ASSERT_TRUE(bells >= 1 && bells <= 2);
+  TEST_ASSERT_EQUAL_INT(bells, r.count(expr(Expression::Evil)));
+  // The bells come after a random wait, never right after the countdown.
+  TEST_ASSERT_TRUE(r.times(snd(Sound::Jingle))[0] >= GIFT_CAPTION_MS + 20 * kSec);
+  TEST_ASSERT_TRUE(took <= 4 * kMin);
+  TEST_ASSERT_TRUE(r.rob.face.idle);
+  checkBody(r, "no presents", false);
+}
+
+static void test_gift_caption_follows_the_clock(void) {
+  struct Case { int32_t left; const char* text; };
+  const Case cases[] = {
+      {2 * 3600 + 100, "до Нового года 2 ч."},
+      {100, "до Нового года сегодня!"},
+      {365 * 86400, "до Нового года 365 дн."},
+  };
+  for (const Case& c : cases) {
+    Rig& r = newRig();
+    GiftPrank& p = make<GiftPrank>();
+    packOn(r, c.left);
+    r.start(p);
+    TEST_ASSERT_EQUAL_STRING(c.text, r.rob.trace.textOf(0));
+    TEST_ASSERT_TRUE(strlen(r.rob.trace.textOf(0)) <= 47);
+  }
+  // No valid clock: no countdown caption, the bells and the grin still come.
+  Rig& n = newRig();
+  playThrough<GiftPrank>(n, [](Rig& x) { packOn(x, -1); }, true, 30 * kSec);
+  TEST_ASSERT_EQUAL_STRING(strings::CAP_NO_GIFTS, n.rob.trace.textOf(0));
+  TEST_ASSERT_TRUE(n.count(snd(Sound::Jingle)) >= 1);
+}
+
+static void test_gift_only_with_the_pack(void) {
+  Rig& r = newRig();
+  GiftPrank& p = make<GiftPrank>();
+  const auto score = [&]() { Ctx c = r.ctx(); return p.score(c); };
+  TEST_ASSERT_EQUAL_FLOAT(0.f, score());              // pack off (the default)
+  packOn(r, 86400);
+  TEST_ASSERT_TRUE(score() > 0);
+  r.quietHours = true;                                // the bells are noise
+  TEST_ASSERT_EQUAL_FLOAT(0.f, score());
+}
+
+static void test_gift_abort_film_chaos(void) {
+  const Setup pack = [](Rig& x) { packOn(x, 10 * 86400); };
+  abortSweep<GiftPrank>(pack, {0, 20, 2000, 5000, 20000, 40000, 90000, 150000});
+  Rig& r = newRig();
+  GiftPrank& p = make<GiftPrank>();
+  pack(r);
+  r.start(p);
+  TEST_ASSERT_TRUE(r.runUntil(snd(Sound::Jingle), 3 * kMin));
+  r.abortNow();
+  TEST_ASSERT_EQUAL_STRING("", r.rob.face.lastText);
+  TEST_ASSERT_TRUE(r.rob.trace.countAct(Act::AudioStop) >= 1);
+  checkBody(r, "abort in the payoff", true);
+  checkFilmFaster<GiftPrank>(pack, 4 * kMin, 30 * kSec);
+  chaos<GiftPrank>(4 * kMin, 30 * kSec);
+}
+
 // ================================================================ through the brain
 
 namespace {
@@ -1341,31 +1717,55 @@ struct Case {
 
 const std::vector<Case>& cases() {
   static const std::vector<Case> all = {
+#if HAS_WHEELS
       {"cat_mug", nullptr, 90 * kSec,
        {man(Maneuver::GoToEdge), man(Maneuver::FollowEdge), ges(Gesture::PawSwipe), snd(Sound::EvilLaugh)}},
+#endif
       {"smoke_det", nullptr, 26 * kMin,
        {snd(Sound::SmokeDetector), snd(Sound::SmokeDetector), snd(Sound::SmokeDetector)}},
       {"near_rhythm", nullptr, 12 * kMin, {snd(Sound::Beep), snd(Sound::Beep), snd(Sound::Beep)}},
+#if HAS_WHEELS
       {"phone_vib", nullptr, 15 * kSec, {expr(Expression::Innocent), man(Maneuver::Wiggle), man(Maneuver::Wiggle)}},
+#else
+      {"phone_vib", nullptr, 15 * kSec,
+       {expr(Expression::Innocent), Step{Act::Tone, PHONE_VIB_BUZZ_HZ}, Step{Act::Tone, PHONE_VIB_BUZZ_HZ}}},
+#endif
       {"play_dead", [](BrainRig& b) { b.rob.world.tofAt(10 * kSec, 120); }, 9 * kMin,
        {screen(false), screen(true), snd(Sound::Scream), ges(Gesture::Bite), snd(Sound::EvilLaugh)}},
+#if HAS_WHEELS
       {"edge_peek", nullptr, 60 * kSec,
        {man(Maneuver::EdgePeek), expr(Expression::Suspicious), expr(Expression::Smug), man(Maneuver::Backward)}},
+#endif
       {"stare", nullptr, 100 * kSec, {ges(Gesture::LookAtOwner), ges(Gesture::LookAway), snd(Sound::Sigh)}},
       {"dodge", [](BrainRig& b) {
          b.rob.world.tofRamp(5000, 5600, 400, 100);
          b.rob.world.tofAt(6500, TOF_NONE_MM);
-       }, 6 * kMin, {expr(Expression::Mocking), snd(Sound::Raspberry), man(Maneuver::Dodge)}},
+       }, 6 * kMin, {expr(Expression::Mocking), snd(Sound::Raspberry),
+#if HAS_WHEELS
+                     man(Maneuver::Dodge)
+#else
+                     ges(Gesture::TailFlick)
+#endif
+       }},
       {"echo", [](BrainRig& b) { b.rob.world.clapAt(5000); b.rob.world.clapAt(5500); }, 6 * kMin,
        {expr(Expression::Mocking), snd(Sound::Beep), snd(Sound::Beep)}},
       {"mimic", [](BrainRig& b) { b.rob.world.talkBetween(3000, 9000); }, 6 * kMin,
        {expr(Expression::Mocking), ges(Gesture::Yap), snd(Sound::BlaBla), snd(Sound::BlaBla)}},
       {"fake_notif", nullptr, 11 * kMin,
        {snd(Sound::Notification), expr(Expression::Innocent), snd(Sound::Notification)}},
+#if HAS_WHEELS
       {"sneak", [](BrainRig& b) { b.rob.world.owner(false); b.rob.publish(); }, 4 * kMin,
        {man(Maneuver::Wander), man(Maneuver::TurnToHeading), ges(Gesture::EarsUp), expr(Expression::Innocent)}},
+#endif
       {"no_off", [](BrainRig& b) { b.rob.world.pressAt(1500); b.rob.world.pressAt(6000); }, 2 * kMin,
        {expr(Expression::Innocent), screen(false), snd(Sound::Hehe), screen(false), snd(Sound::Beep)}},
+      {"clock", nullptr, 90 * kSec,
+       {expr(Expression::Scheming), snd(Sound::Tick), snd(Sound::Tick), expr(Expression::Innocent)}},
+      {"whisper", nullptr, 6 * kMin, {snd(Sound::BlaBla), snd(Sound::BlaBla), snd(Sound::BlaBla)}},
+      {"judge", [](BrainRig& b) { b.rob.world.talkBetween(3000, 40000); }, 7 * kMin,
+       {expr(Expression::Suspicious), ges(Gesture::EarsBack), snd(Sound::Sigh), ges(Gesture::LookAway)}},
+      {"gift", [](BrainRig& b) { b.cfg.packNewYear = true; b.rob.comms.toNewYear = 10 * 86400; }, 4 * kMin,
+       {anyText(), snd(Sound::Jingle), expr(Expression::Evil)}},
   };
   return all;
 }
@@ -1384,7 +1784,7 @@ void checkBrainBody(BrainRig& b, const char* name, const char* what) {
 }  // namespace
 
 static void test_brain_runs_every_prank_to_the_end(void) {
-  TEST_ASSERT_EQUAL_UINT32(13, (uint32_t)cases().size());
+  TEST_ASSERT_EQUAL_UINT32((uint32_t)kPrankCount, (uint32_t)cases().size());
   for (const Case& c : cases()) {
     BrainRig& b = newBrain();
     b.begin();
@@ -1442,11 +1842,16 @@ static void test_brain_shake_aborts_every_prank(void) {
       }
       b.advance(2500);
       checkBrainBody(b, c.name, msg("shaken at %lu ms", (unsigned long)at));
-      // Sulking follows the dizziness; then the robot is itself again.
+      // Sulking follows the dizziness; then the robot is itself again: idle, or already busy
+      // with the next scheduled prank (toxicity 3, no honeymoon), never still sulking.
       b.advance(100 * kSec);
-      TEST_ASSERT_EQUAL_INT((int)State::Idle, (int)b.brain.state());
-      TEST_ASSERT_TRUE(b.rob.face.idle);
-      TEST_ASSERT_TRUE(b.rob.face.screenOn);
+      const State st = b.brain.state();
+      TEST_ASSERT_TRUE_MESSAGE(st == State::Idle || st == State::Scheming || st == State::Prank,
+                               msg("%s: still %s 100 s after the shake", c.name, stateName(st)));
+      if (st == State::Idle) {
+        TEST_ASSERT_TRUE(b.rob.face.idle);
+        TEST_ASSERT_TRUE(b.rob.face.screenOn);   // (a running play_dead would have it off)
+      }
     }
   }
 }
@@ -1474,6 +1879,7 @@ static void test_brain_stop_command_restores_the_idle_robot(void) {
   }
 }
 
+#if HAS_WHEELS
 static void test_brain_lift_stops_a_driving_prank(void) {
   BrainRig& b = newBrain();
   b.begin();
@@ -1497,6 +1903,26 @@ static void test_brain_lift_stops_a_driving_prank(void) {
   TEST_ASSERT_FALSE(b.rob.motion.motorsBusy());
   TEST_ASSERT_TRUE(b.rob.pawRetracted());
 }
+#else
+static void test_brain_lift_stops_a_prank_without_wheels(void) {
+  // Lite: a lift aborts the prank just the same, and nothing tries to spin in the air.
+  BrainRig& b = newBrain();
+  b.begin();
+  b.advance(2 * kSec);
+  TEST_ASSERT_TRUE(b.force("stare"));
+  b.advance(3 * kSec);
+  b.rob.world.raw.lifted = true;
+  b.tick();
+  TEST_ASSERT_EQUAL_INT((int)State::Held, (int)b.brain.state());
+  TEST_ASSERT_FALSE(b.prankRunning());
+  TEST_ASSERT_TRUE(b.logged("[BRAIN] prank end stare aborted=1"));
+  b.advance(500);
+  TEST_ASSERT_EQUAL_INT(0, b.rob.trace.countAct(Act::ManeuverStart));
+  b.rob.world.raw.lifted = false;
+  b.advance(3 * kSec);
+  TEST_ASSERT_EQUAL_INT((int)State::Offended, (int)b.brain.state());
+}
+#endif
 
 static void test_brain_fake_button_runs_no_off(void) {
   BrainRig& b = newBrain();
@@ -1555,13 +1981,15 @@ static void test_brain_schedules_real_pranks_by_itself(void) {
 
 static int runAll(void) {
   UNITY_BEGIN();
-  RUN_TEST(test_registry_has_13_valid_pranks);
+  RUN_TEST(test_registry_has_valid_pranks);
+#if HAS_WHEELS
   RUN_TEST(test_cat_mug_pushes_the_mug);
   RUN_TEST(test_cat_mug_object_does_not_move);
   RUN_TEST(test_cat_mug_nothing_to_push);
   RUN_TEST(test_cat_mug_maneuver_failures);
   RUN_TEST(test_cat_mug_abort);
   RUN_TEST(test_cat_mug_film_and_chaos);
+#endif
   RUN_TEST(test_smoke_det_chirps_with_a_straight_face);
   RUN_TEST(test_smoke_det_shuts_up_while_the_owner_looks_for_it);
   RUN_TEST(test_smoke_det_owner_who_stays_close_is_the_new_baseline);
@@ -1570,15 +1998,21 @@ static int runAll(void) {
   RUN_TEST(test_near_rhythm_ten_beeps_a_gap_and_one_more);
   RUN_TEST(test_near_rhythm_abort_film_chaos);
   RUN_TEST(test_phone_vib_buzzes_innocently);
+#if HAS_WHEELS
   RUN_TEST(test_phone_vib_without_wheels);
+#else
+  RUN_TEST(test_phone_vib_lite_shivers_the_head);
+#endif
   RUN_TEST(test_phone_vib_abort_film_chaos);
   RUN_TEST(test_play_dead_scares_the_one_who_leans_in);
   RUN_TEST(test_play_dead_touch_and_settle_time);
   RUN_TEST(test_play_dead_nobody_comes);
   RUN_TEST(test_play_dead_abort_film_chaos);
+#if HAS_WHEELS
   RUN_TEST(test_edge_peek_stares_from_the_edge);
   RUN_TEST(test_edge_peek_failures);
   RUN_TEST(test_edge_peek_abort_film_chaos);
+#endif
   RUN_TEST(test_stare_does_not_blink);
   RUN_TEST(test_stare_is_silent_in_quiet_hours);
   RUN_TEST(test_stare_abort_film_chaos);
@@ -1597,18 +2031,37 @@ static int runAll(void) {
   RUN_TEST(test_fake_notif_dings_in_a_quiet_room);
   RUN_TEST(test_fake_notif_waits_for_the_right_moment);
   RUN_TEST(test_fake_notif_abort_film_chaos);
+#if HAS_WHEELS
   RUN_TEST(test_sneak_moves_while_nobody_watches);
   RUN_TEST(test_sneak_owner_comes_back);
   RUN_TEST(test_sneak_maneuver_failures);
   RUN_TEST(test_sneak_abort_film_chaos);
+#endif
   RUN_TEST(test_no_off_three_presses);
   RUN_TEST(test_no_off_owner_gives_up);
   RUN_TEST(test_no_off_impatient_owner);
   RUN_TEST(test_no_off_abort_film_chaos);
+  RUN_TEST(test_clock_counts_down_and_nothing_happens);
+  RUN_TEST(test_clock_needs_the_owner_in_view);
+  RUN_TEST(test_clock_abort_film_chaos);
+  RUN_TEST(test_whisper_mumbles_and_hushes_when_caught);
+  RUN_TEST(test_whisper_needs_a_quiet_room);
+  RUN_TEST(test_whisper_abort_film_chaos);
+  RUN_TEST(test_judge_turns_after_a_long_talk);
+  RUN_TEST(test_judge_short_talk_is_forgiven);
+  RUN_TEST(test_judge_abort_film_chaos);
+  RUN_TEST(test_gift_counts_the_days_and_cancels_the_presents);
+  RUN_TEST(test_gift_caption_follows_the_clock);
+  RUN_TEST(test_gift_only_with_the_pack);
+  RUN_TEST(test_gift_abort_film_chaos);
   RUN_TEST(test_brain_runs_every_prank_to_the_end);
   RUN_TEST(test_brain_shake_aborts_every_prank);
   RUN_TEST(test_brain_stop_command_restores_the_idle_robot);
+#if HAS_WHEELS
   RUN_TEST(test_brain_lift_stops_a_driving_prank);
+#else
+  RUN_TEST(test_brain_lift_stops_a_prank_without_wheels);
+#endif
   RUN_TEST(test_brain_fake_button_runs_no_off);
   RUN_TEST(test_brain_schedules_real_pranks_by_itself);
   return UNITY_END();

@@ -273,11 +273,11 @@ void Console::cmdStatus() {
   const bool ap = d_.wifi != nullptr && d_.wifi->apMode();
   const String ip = d_.wifi != nullptr ? d_.wifi->ip() : String("");
   diag.printfLong(kLineWaitMs,
-                  "[STATUS] state=%s prank=%s paused=%d film=%d toxicity=%u owner=%d quiet=%d honeymoon=%d "
+                  "[STATUS] variant=%s state=%s prank=%s paused=%d film=%d toxicity=%u owner=%d quiet=%d honeymoon=%d "
                   "next_prank_s=%lu uptime_s=%lu selftest=%d events=%d watch_ms=%lu wheels=%d sound=%d "
                   "vbat=%.2f batt_pct=%u charging=%d wifi=%d ap=%d ip=%s rssi=%d time_valid=%d "
                   "heap_free=%lu heap_min=%lu psram_free=%lu fw=%s",
-                  stateName(t.state), t.currentPrank[0] ? t.currentPrank : "-", t.paused ? 1 : 0,
+                  TROLL_VARIANT_NAME, stateName(t.state), t.currentPrank[0] ? t.currentPrank : "-", t.paused ? 1 : 0,
                   d_.cfg->filmMode ? 1 : 0, (unsigned)d_.cfg->toxicity, t.ownerHere ? 1 : 0,
                   t.quietHours ? 1 : 0, t.honeymoon ? 1 : 0, (unsigned long)(t.nextPrankInMs / 1000u),
                   (unsigned long)(t.uptimeMs / 1000u),

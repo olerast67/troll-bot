@@ -122,22 +122,37 @@ Put your own sounds in the same folder under the same names. Format: 16 kHz, mon
 
 ## 6. Build
 
+The firmware is built in two versions from one code base. The version is set by the environment in `platformio.ini`.
+
+| Environment | Which robot |
+|---|---|
+| `esp32s3_full` | Full: with wheels, cliff sensors and six servos. |
+| `esp32s3_lite` | Lite: no chassis, three servos. The MPU6050 detects a lift. |
+
 ```
-pio run
+pio run -e esp32s3_full
 ```
+
+```
+pio run -e esp32s3_lite
+```
+
+`pio run` without an environment builds Full. The name `esp32s3` is kept for older commands and also builds Full. The result is at `.pio\build\esp32s3_full\firmware.bin` or `.pio\build\esp32s3_lite\firmware.bin`.
 
 On the first build PlatformIO downloads the pioarduino platform and the libraries. This needs internet access. The next builds are faster. A successful build ends with a line that contains the word `SUCCESS`.
 
 ## 7. Upload the firmware
 
 ```
-pio run -t upload
+pio run -e esp32s3_full -t upload
 ```
+
+For Lite replace `esp32s3_full` with `esp32s3_lite` in this and in the following commands.
 
 PlatformIO finds the port of the board by itself. If several devices with COM ports are connected to the computer, give the port explicitly. Take the port number from the output of `pio device list`.
 
 ```
-pio run -t upload --upload-port COM5
+pio run -e esp32s3_full -t upload --upload-port COM5
 ```
 
 The upload ends with a line that contains the word `SUCCESS`. After it the board restarts.
@@ -157,7 +172,7 @@ In the finished robot the `BOOT` button works as the fake power button. This doe
 ## 8. Upload the sounds
 
 ```
-pio run -t uploadfs
+pio run -e esp32s3_full -t uploadfs
 ```
 
 The command writes the contents of the `data` folder to the LittleFS partition on the board. The partition is 7.9 MB.
@@ -201,26 +216,26 @@ The robot accepts an update only with the device password. The command takes the
 
 ```
 $env:TROLL_OTA_PASSWORD = "device password"
-pio run -e esp32s3_ota -t upload
+pio run -e esp32s3_full_ota -t upload
 ```
 
-The `esp32s3_ota` environment looks for the robot on the network by the name `troll.local`. If the name of the robot was changed in the panel or the computer cannot find it, give the address explicitly. The address of the robot is shown in the header of the web panel.
+For Lite the environment is called `esp32s3_lite_ota`. The old name `esp32s3_ota` builds Full. The `esp32s3_full_ota` environment looks for the robot on the network by the name `troll.local`. If the name of the robot was changed in the panel or the computer cannot find it, give the address explicitly. The address of the robot is shown in the header of the web panel.
 
 ```
-pio run -e esp32s3_ota -t upload --upload-port 192.168.1.50
+pio run -e esp32s3_full_ota -t upload --upload-port 192.168.1.50
 ```
 
 Upload the sounds over Wi-Fi like this.
 
 ```
-pio run -e esp32s3_ota -t uploadfs
+pio run -e esp32s3_full_ota -t uploadfs
 ```
 
 On the first update over Wi-Fi the Windows firewall asks for permission for Python. Allow access on private networks: during the update the robot connects to the computer.
 
 ### From the browser
 
-1. Build the firmware with `pio run`. The file appears at `.pio\build\esp32s3\firmware.bin`.
+1. Build the firmware with `pio run -e esp32s3_full` or `pio run -e esp32s3_lite`. The file appears at `.pio\build\esp32s3_full\firmware.bin` or `.pio\build\esp32s3_lite\firmware.bin`. A Full firmware on a Lite robot waits for cliff sensors and keeps the wheels blocked; a Lite firmware on a Full robot does not drive.
 2. Open the web panel of the robot and go to the Update tab («Обновление»).
 3. In the Firmware block («Прошивка») choose the file `firmware.bin` and click «Загрузить прошивку» (upload firmware).
 4. Wait for the message «Записано, робот перезагружается» (written, the robot is restarting).
@@ -228,10 +243,10 @@ On the first update over Wi-Fi the Windows firewall asks for permission for Pyth
 For the sounds, build the file system image first.
 
 ```
-pio run -t buildfs
+pio run -e esp32s3_full -t buildfs
 ```
 
-Upload the file `.pio\build\esp32s3\littlefs.bin` in the File system block («Файловая система») on the same tab.
+Upload the file `.pio\build\esp32s3_full\littlefs.bin` or `.pio\build\esp32s3_lite\littlefs.bin` in the File system block («Файловая система») on the same tab. The sounds are the same for both versions.
 
 The update from the browser is protected by the same login `troll` and device password as the whole panel. For the time of the update the robot stops and falls asleep. The connection is not encrypted: the robot is made for a home network. Do not connect it to an open network.
 

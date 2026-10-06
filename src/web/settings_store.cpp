@@ -106,6 +106,16 @@ void fromV1(const SettingsV1& v, Settings& s) {
   memcpy(s.wifiPass, v.wifiPass, sizeof(s.wifiPass));
 }
 
+// What the build variant does not have cannot be switched on from the flash: a blob written
+// by a Full firmware on a board that now runs Lite would otherwise ask for the wheels.
+void forceVariant(Settings& s) {
+#if !HAS_WHEELS
+  s.wheelsEnabled = false;
+#else
+  (void)s;
+#endif
+}
+
 // Values a damaged or foreign blob could carry are pulled back into their ranges.
 void sanitize(Settings& s) {
   const Settings def;
@@ -193,6 +203,7 @@ bool loadSettings(Settings& s) {
     fromV1(old, s);
     terminateStrings(s);
     sanitize(s);
+    forceVariant(s);
     s.filmMode = false;
     log_i("settings: converted from version 1 (host '%s', wifi '%s')", s.hostname, s.wifiSsid);
     if (!saveSettings(s)) log_w("settings: the converted settings could not be written back");
@@ -212,6 +223,7 @@ bool loadSettings(Settings& s) {
           (unsigned)stored, (unsigned)BLOB_SIZE, (unsigned)take);
   }
   terminateStrings(s);
+  forceVariant(s);
   s.filmMode = false;   // a session flag: never survives a reboot, whatever the flash held
   log_i("settings: loaded (toxicity %u, host '%s', wifi '%s')", s.toxicity, s.hostname, s.wifiSsid);
   return true;

@@ -45,8 +45,9 @@ input[type=range]{width:100%}.chk{display:flex;align-items:center;gap:10px;paddi
 .prog{height:10px;background:#0d0f12;border-radius:5px;overflow:hidden;margin:8px 0}.prog i{display:block;height:100%;background:var(--blue);width:0}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#2b3139;padding:10px 16px;border-radius:10px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw}
 #toast.on{opacity:1}.dim{color:var(--dim)}p{margin:6px 0}
+h1 .chip{vertical-align:middle;margin-left:8px;font-weight:400}body.lite .wheels{display:none}
 </style></head><body>
-<header><h1>Troll Bot</h1><div id="chips"></div></header>
+<header><h1>Troll Bot <span class="chip" id="variant"></span></h1><div id="chips"></div></header>
 <nav id="tabs"><button data-t="state" class="on">Состояние</button><button data-t="pranks">Проказы</button><button data-t="film">Съёмка</button><button data-t="sensors">Датчики</button><button data-t="settings">Настройки</button><button data-t="update">Обновление</button></nav>
 <main>
 
@@ -75,6 +76,7 @@ input[type=range]{width:100%}.chk{display:flex;align-items:center;gap:10px;paddi
 <h3>Выражения</h3><div class="btns" id="bExpr"></div>
 <h3>Жесты</h3><div class="btns" id="bGest"></div>
 <h3>Звуки</h3><div class="btns" id="bSnd"></div>
+<div class="wheels">
 <h3>Манёвры</h3>
 <label class="f">Параметр (см, градусы или секунды)</label><input type="number" id="mparam" value="10">
 <div class="btns" id="bMan" style="margin-top:8px"></div>
@@ -82,6 +84,7 @@ input[type=range]{width:100%}.chk{display:flex;align-items:center;gap:10px;paddi
 <div class="two"><div><label class="f">Скорость</label><input type="range" id="dspd" min="30" max="100" value="60"></div>
 <div><label class="f">Длительность</label><select id="dms"><option>200</option><option selected>300</option><option>500</option><option>1000</option></select></div></div>
 <div class="pad" style="margin-top:8px" id="pad"></div>
+</div>
 <h3>Подбросить событие</h3>
 <p class="dim">Робот отреагирует так, будто датчик это увидел.</p>
 <div class="two"><select id="evsel"></select><button class="b" onclick="cmd('provoke',+$('#evsel').value)">Отправить</button></div>
@@ -90,11 +93,11 @@ input[type=range]{width:100%}.chk{display:flex;align-items:center;gap:10px;paddi
 <section id="t-sensors">
 <h2>Датчики</h2>
 <div class="card" id="sensRows"></div>
-<div class="btns"><button class="b" onclick="api('/api/calibrate/cliff',{})">Откалибровать край</button><button class="b" onclick="api('/api/calibrate/touch',{})">Откалибровать касание</button><button class="b" onclick="api('/api/heading/reset',{})">Хозяин прямо передо мной</button></div>
-<p class="dim">Калибровка края: робот стоит на столе всеми тремя датчиками. Калибровка касания: ничего не трогать.</p>
+<div class="btns"><button class="b wheels" onclick="api('/api/calibrate/cliff',{})">Откалибровать край</button><button class="b" onclick="api('/api/calibrate/touch',{})">Откалибровать касание</button><button class="b" onclick="api('/api/heading/reset',{})">Хозяин прямо передо мной</button></div>
+<p class="dim"><span class="wheels">Калибровка края: робот стоит на столе всеми тремя датчиками. </span>Калибровка касания: ничего не трогать.</p>
 <h2>Самопроверка</h2>
 <p class="dim">Робот по очереди проверяет свои модули. На это время проказы и реакции выключены. Часть пунктов оцениваешь ты: смотришь на экран, слушаешь звук, касаешься площадок, хлопаешь в ладоши.</p>
-<div class="btns"><button class="b acc" onclick="stRun('all')">Проверить всё</button><button class="b" onclick="if(confirm('Подними робота. Колёса должны быть в воздухе.'))stRun('motors')">Проверить моторы</button></div>
+<div class="btns"><button class="b acc" onclick="stRun('all')">Проверить всё</button><button class="b wheels" onclick="if(confirm('Подними робота. Колёса должны быть в воздухе.'))stRun('motors')">Проверить моторы</button></div>
 <div class="two" style="margin-top:8px"><select id="stMod"></select><button class="b" onclick="stRun($('#stMod').value)">Проверить модуль</button></div>
 <p id="stNow"></p>
 <div class="card" id="stRows"><p class="dim">Проверка ещё не запускалась.</p></div>
@@ -110,7 +113,8 @@ input[type=range]{width:100%}.chk{display:flex;align-items:center;gap:10px;paddi
 <label class="f">Часовой пояс, часов от UTC</label><input type="number" id="tzOffsetHours" min="-12" max="14">
 <label class="chk"><input type="checkbox" id="soundEnabled">Звук</label>
 <label class="f">Громкость динамика <span class="dim" id="volv"></span></label><input type="range" id="volume" min="0" max="100" oninput="$('#volv').textContent=this.value+'%'">
-<label class="chk"><input type="checkbox" id="wheelsEnabled">Колёса (выключи, если робот без шасси)</label>
+<label class="chk wheels"><input type="checkbox" id="wheelsEnabled">Колёса (выключи, если робот без шасси)</label>
+<label class="chk"><input type="checkbox" id="packNewYear">Новогодний набор: колпак над глазами, бубенцы, проказа «Подарков не будет»</label>
 <div class="two"><div><label class="f">Добрый после включения, мин</label><input type="number" id="honeymoonMin" min="0" max="600"></div><div><label class="f">Спать без хозяина через, мин</label><input type="number" id="sleepAfterMin" min="1" max="1440"></div></div>
 <label class="f">Глубокий сон без хозяина через, мин (0 = никогда)</label><input type="number" id="deepSleepAfterMin" min="0" max="10080">
 </div>
@@ -123,9 +127,12 @@ input[type=range]{width:100%}.chk{display:flex;align-items:center;gap:10px;paddi
 <div class="btns"><button class="b bad" onclick="forget('wifiForget','Забыть сеть Wi-Fi? Робот останется только со своей точкой доступа.')">Забыть сеть</button></div>
 </div>
 <div class="card"><h3>Пороги датчиков</h3>
+<div class="wheels">
 <div class="two"><div><label class="f">Край слева, 0 = авто</label><input type="number" id="cliff0" min="0" max="4095"></div><div><label class="f">Край справа, 0 = авто</label><input type="number" id="cliff1" min="0" max="4095"></div></div>
-<div class="two"><div><label class="f">Край сзади, 0 = авто</label><input type="number" id="cliff2" min="0" max="4095"></div><div><label class="f">Касание, % от покоя</label><input type="number" id="touchThresholdPct" min="101" max="300"></div></div>
+<label class="f">Край сзади, 0 = авто</label><input type="number" id="cliff2" min="0" max="4095">
 <p class="dim">0 у края = подобрать автоматически при включении.</p>
+</div>
+<label class="f">Касание, % от покоя</label><input type="number" id="touchThresholdPct" min="101" max="300">
 </div>
 <div class="btns"><button class="b acc" id="saveBtn" onclick="saveSettings()" disabled>Сохранить</button><button class="b" onclick="loadSettings()">Отменить</button></div>
 <h3>Опасная зона</h3>
@@ -134,7 +141,7 @@ input[type=range]{width:100%}.chk{display:flex;align-items:center;gap:10px;paddi
 
 <section id="t-update">
 <h2>Обновление</h2>
-<div class="card"><h3>Прошивка</h3><p class="dim">Файл firmware.bin из .pio/build/esp32s3.</p>
+<div class="card"><h3>Прошивка</h3><p class="dim">Файл firmware.bin из .pio/build/esp32s3_full или .pio/build/esp32s3_lite, по версии робота.</p>
 <input type="file" id="fwFile" accept=".bin"><div class="btns" style="margin-top:8px"><button class="b acc" onclick="upload('/update','fwFile')">Загрузить прошивку</button></div></div>
 <div class="card"><h3>Файловая система</h3><p class="dim">Файл littlefs.bin со звуками. Робот замолчит на время записи.</p>
 <input type="file" id="fsFile" accept=".bin"><div class="btns" style="margin-top:8px"><button class="b" onclick="upload('/updatefs','fsFile')">Загрузить файлы</button></div></div>
@@ -148,7 +155,7 @@ input[type=range]{width:100%}.chk{display:flex;align-items:center;gap:10px;paddi
 const $=s=>document.querySelector(s);
 const EXPR=['Нейтральный','Сонный','Спит','Скучает','Самодовольный','Замышляет','Злодейский','Злой','Обиженный','Невинный','Удивлённый','Испуганный','Кружится голова','Мёртвый','Грустный','Подозрительный','Дразнит','Довольный'];
 const GEST=['Ничего','Смотреть на хозяина','Отвернуться','Мотать головой','Кивнуть','Ёрзать','Замах лапой','Удар лапой','Постучать лапой','Убрать лапу','Укусить','Тявкать','Уши назад','Уши вверх','Насторожить уши','Вилять хвостом','Хвост вниз','Дёрнуть хвостом','Барахтаться','Дрожать','Дремать','Потянуться','Поклон','Расслабиться'];
-const SND=['Тишина','Бип','Чирп вверх','Чирп вниз','Датчик дыма','Тревога','Тик','Мурлыканье','Пффф','Крик','Хе-хе','Злодейский смех','Фырк','Вздох','Зевок','Рык','Уведомление','Грустный тромбон','Пук','Помехи','Бла-бла','Мяу'];
+const SND=['Тишина','Бип','Чирп вверх','Чирп вниз','Датчик дыма','Тревога','Тик','Мурлыканье','Пффф','Крик','Хе-хе','Злодейский смех','Фырк','Вздох','Зевок','Рык','Уведомление','Грустный тромбон','Пук','Помехи','Бла-бла','Мяу','Бубенцы'];
 const MAN=['Ничего','Стоп','Вперёд, см','Назад, см','Поворот, °','К направлению, °','К краю','Край справа','Вдоль края','Нос над краем','Увернуться','Дрожать','Бродить, с'];
 const MANP=[2,3,4,5,12];
 const EVS=['Нет','Касание головы','Отпустили голову','Касание спины','Отпустили спину','Касание носа','Отпустили нос','Долго гладят голову','Тряска','Свободное падение','Приземлился','Перевернули','Поставили ровно','Подняли','Опустили','Толкнули','Край спереди','Край сзади','Край чист','Хлопок','Крик','Разговор','Тишина','Хозяин пришёл','Хозяин ушёл','Хозяин близко','Хозяин далеко','Хозяин наклонился','Хозяин отклонился','Предмет впереди','Предмет исчез','Кнопка выключения','Долгая кнопка','Батарея низкая','Батарея критическая','Зарядка подключена','Зарядка отключена','Wi-Fi есть','Wi-Fi пропал','Время получено','Тик'];
@@ -193,13 +200,14 @@ function man(i){const p=+$('#mparam').value||0;cmd('maneuver',i,MANP.includes(i)
 function drive(l,r){const s=$('#dspd').value/100;api('/api/drive',{l:+(l*s).toFixed(2),r:+(r*s).toFixed(2),ms:+$('#dms').value})}
 
 function renderState(s){
+const lite=s.variant==='lite';document.body.classList.toggle('lite',lite);$('#variant').textContent=lite?'Lite':'Full';
 const k=(s.state||'').toLowerCase().replace(/[^a-z]/g,'');
 const cur=s.pranks.find(p=>p.name===s.currentPrank);
 rows($('#stateRows'),[['Состояние',STATES[k]||s.state],['Сейчас',cur?cur.title:(s.currentPrank||'ничего')],['Следующая проказа',s.nextPrankInMs?'через '+mmss(s.nextPrankInMs):'не запланирована'],['Хозяин рядом',yn(s.ownerHere)],['Тихие часы',yn(s.quietHours)],['Добрый период',yn(s.honeymoon)],['Работает',mmss(s.uptimeMs)],['Память свободна',Math.round(s.heap/1024)+' КБ']]);
 const m=s.mood;[m.boredom,m.grudge,m.boldness,m.fatigue].forEach((v,i)=>{$('#m'+i).style.width=v+'%';$('#m'+i+'v').textContent=Math.round(v)});
 $('#film').checked=!!s.filmMode;
 const w=s.wifi,b=s.battery;
-$('#chips').innerHTML=chip(w.up?'Wi-Fi '+w.ip:(w.ap?'Точка '+w.apSsid+' '+w.ip:'Wi-Fi нет'),w.up?'ok':(w.ap?'':'bad'))+chip(s.time.valid?'Время '+String(s.time.hour).padStart(2,'0')+':xx':'Время неизвестно',s.time.valid?'ok':'')+chip(b.present===false?'Батареи нет':'Батарея '+b.pct+'%'+(b.charging?' зарядка':''),b.present!==false&&b.pct<20?'bad':'')+(s.filmMode?chip('Съёмка','ok'):'');
+$('#chips').innerHTML=chip(w.up?'Wi-Fi '+w.ip:(w.ap?'Точка '+w.apSsid+' '+w.ip:'Wi-Fi нет'),w.up?'ok':(w.ap?'':'bad'))+chip(s.time.valid?'Время '+String(s.time.hour).padStart(2,'0')+':xx':'Время неизвестно',s.time.valid?'ok':'')+chip(b.present===false?'Батареи нет':'Батарея '+b.pct+'%'+(b.charging?' зарядка':''),b.present!==false&&b.pct<20?'bad':'')+(s.filmMode?chip('Съёмка','ok'):'')+(s.packNewYear?chip('Новый год','acc'):'');
 $('#fw').textContent=s.fw;
 const key=s.pranks.map(p=>p.name).join(',');
 if(key!==pranksBuilt){pranksBuilt=key;$('#prankList').innerHTML=s.pranks.map(p=>'<div class="prank" id="p_'+p.name+'"><div class="t"><div><b>'+p.title+'</b><small class="i"></small></div><button class="b" onclick="api(\'/api/prank/run\',{name:\''+p.name+'\'})">Запустить</button></div><div class="bar"><i></i></div></div>').join('')}
@@ -207,8 +215,8 @@ s.pranks.forEach(p=>{const e=document.getElementById('p_'+p.name);if(!e)return;e
 }
 async function pollState(){const s=await api('/api/state');if(s)renderState(s);if(!sounds){sounds=await api('/api/sounds');if(sounds)sounds.forEach((x,i)=>{const b=$('#snd'+(i+1));if(b&&!x.wav)b.title='нет wav, будет пищалка'})}}
 function f1(v){return(+v).toFixed(2)}
-async function pollSensors(){const s=await api('/api/sensors');if(!s)return;
-rows($('#sensRows'),[['Ускорение x / y / z, g',f1(s.ax)+' / '+f1(s.ay)+' / '+f1(s.az)],['Гироскоп x / y / z, °/с',f1(s.gx)+' / '+f1(s.gy)+' / '+f1(s.gz)],['Направление, °',f1(s.heading)],['Наклон / крен, °',f1(s.pitch)+' / '+f1(s.roll)],['Неподвижен',yn(s.still)],['Падает / перевёрнут',yn(s.freeFall)+' / '+yn(s.flipped)],['Поднят / трясут',yn(s.lifted)+' / '+yn(s.shaking)],['Дальномер, мм',s.tofMm>=8190?'пусто':s.tofMm+(s.objectAhead?' (предмет)':'')],['Край слева / справа / сзади',s.cliffRaw.map((v,i)=>v+(s.cliff[i]?'!':'')).join(' / ')],['Порог края сейчас',s.cliffThresholdNow.map(v=>v||'нет').join(' / ')+(s.cliffFault?' · датчикам края нельзя верить, колёса стоят':'')],['Последняя калибровка',s.calNote||'не запускалась'],['Касание голова / спина / нос',s.touchRaw.map((v,i)=>v+(s.touch[i]?'!':'')).join(' / ')],['Микрофон, огибающая / пик',s.micEnvelope+' / '+s.micPeak+(s.talking?' (речь)':'')],['Радар',s.radarOk?(s.ownerPresent?'хозяин '+s.ownerDistCm+' см'+(s.ownerMoving?', движется':', сидит')+', энергия '+s.ownerEnergy:'никого'):'нет ответа'],['Батарея',s.batteryPresent?f1(s.vbat)+' В, '+s.battPct+'%'+(s.charging?', зарядка':''):'нет батареи'],['Кнопка выключения',yn(s.fakeButton)],['Моторы работают',yn(s.motorsBusy)]]);}
+async function pollSensors(){const s=await api('/api/sensors');if(!s)return;const lite=document.body.classList.contains('lite');
+rows($('#sensRows'),[['Ускорение x / y / z, g',f1(s.ax)+' / '+f1(s.ay)+' / '+f1(s.az)],['Гироскоп x / y / z, °/с',f1(s.gx)+' / '+f1(s.gy)+' / '+f1(s.gz)],['Направление, °',f1(s.heading)],['Наклон / крен, °',f1(s.pitch)+' / '+f1(s.roll)],['Неподвижен',yn(s.still)],['Падает / перевёрнут',yn(s.freeFall)+' / '+yn(s.flipped)],['Поднят / трясут',yn(s.lifted)+' / '+yn(s.shaking)],['Дальномер, мм',s.tofMm>=8190?'пусто':s.tofMm+(s.objectAhead?' (предмет)':'')],lite?null:['Край слева / справа / сзади',s.cliffRaw.map((v,i)=>v+(s.cliff[i]?'!':'')).join(' / ')],lite?null:['Порог края сейчас',s.cliffThresholdNow.map(v=>v||'нет').join(' / ')+(s.cliffFault?' · датчикам края нельзя верить, колёса стоят':'')],['Последняя калибровка',s.calNote||'не запускалась'],['Касание голова / спина / нос',s.touchRaw.map((v,i)=>v+(s.touch[i]?'!':'')).join(' / ')],['Микрофон, огибающая / пик',s.micEnvelope+' / '+s.micPeak+(s.talking?' (речь)':'')],['Радар',s.radarOk?(s.ownerPresent?'хозяин '+s.ownerDistCm+' см'+(s.ownerMoving?', движется':', сидит')+', энергия '+s.ownerEnergy:'никого'):'нет ответа'],['Батарея',s.batteryPresent?f1(s.vbat)+' В, '+s.battPct+'%'+(s.charging?', зарядка':''):'нет батареи'],['Кнопка выключения',yn(s.fakeButton)],lite?null:['Моторы работают',yn(s.motorsBusy)]].filter(Boolean));}
 
 async function loadSettings(){const s=await api('/api/settings');
 if(!s||s.ok===false){if(!settingsOk)$('#saveBtn').disabled=true;toast('Настройки не загрузились, открой вкладку ещё раз');return}
@@ -218,7 +226,7 @@ $('#volv').textContent=Math.round(s.volume*100)+'%';
 for(let i=0;i<3;i++)$('#cliff'+i).value=s.cliffThreshold[i];
 $('#wifiNote').textContent=s.wifiConnected?'Подключён к '+s.wifiSsid+', адрес '+s.ip:'Если при включении сеть недоступна, робот через полминуты поднимает точку '+s.apSsid+'. Пароль у неё тот же, что у этой панели.';}
 async function saveSettings(){if(!settingsOk){toast('Сначала дождись загрузки настроек');return}const b={};
-['toxicity','quietEnabled','quietFrom','quietTo','tzOffsetHours','soundEnabled','wheelsEnabled','honeymoonMin','sleepAfterMin','deepSleepAfterMin','wifiSsid','wifiPass','hostname','touchThresholdPct'].forEach(k=>{const e=document.getElementById(k);if(e.type==='checkbox')b[k]=e.checked;else if(e.type==='number'||e.tagName==='SELECT'){if(e.value!=='')b[k]=+e.value}else b[k]=e.value});
+['toxicity','quietEnabled','quietFrom','quietTo','tzOffsetHours','soundEnabled','wheelsEnabled','packNewYear','honeymoonMin','sleepAfterMin','deepSleepAfterMin','wifiSsid','wifiPass','hostname','touchThresholdPct'].forEach(k=>{const e=document.getElementById(k);if(e.type==='checkbox')b[k]=e.checked;else if(e.type==='number'||e.tagName==='SELECT'){if(e.value!=='')b[k]=+e.value}else b[k]=e.value});
 b.volume=$('#volume').value/100;b.cliffThreshold=[0,1,2].map(i=>+$('#cliff'+i).value||0);
 const r=await api('/api/settings',b);if(r&&r.ok!==false)loadSettings();}
 

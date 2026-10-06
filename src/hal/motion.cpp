@@ -129,7 +129,7 @@ void MotionController::begin(Motors& motors, Servos& servos, SensorHub& sensors)
   servoNoise_ = false;
   testReq_ = testActive_ = false;
   motors_->stop();
-  log_i("motion: ready (servos %s)", servos_->ok() ? "ok" : "missing");
+  log_i("motion: ready (servos %s, variant %s)", servos_->ok() ? "ok" : "missing", TROLL_VARIANT_NAME);
 }
 
 void MotionController::startTask() {
@@ -317,7 +317,7 @@ bool MotionController::testWheels(float left, float right, uint16_t ms) {
 }
 
 void MotionController::rawServo(uint8_t ch, float deg) {
-  if (ch >= SERVO_COUNT) return;
+  if (ch >= SERVO_COUNT || !SRV_PRESENT(ch)) return;   // Lite: channels 1, 2, 5 are empty
   portENTER_CRITICAL(&mux_);
   rawReqDeg_[ch] = clampf(deg, 0.f, 180.f);
   rawReqMask_ |= (uint8_t)(1u << ch);
@@ -499,6 +499,7 @@ void MotionController::tickServos(uint32_t now) {
       }
     }
     if (relaxed_) continue;                     // limp: nothing to write
+    if (!SRV_PRESENT(i)) continue;              // Lite: the paw, jaw and tail channels are empty
     float deg = logicalToDeg(i, a.cur);
     if (i == SRV_HEAD && breathAmp_ > 0.01f) {
       const float phase = (float)(now % kBreathPeriodMs) / (float)kBreathPeriodMs;

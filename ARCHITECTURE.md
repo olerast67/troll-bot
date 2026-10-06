@@ -26,6 +26,25 @@ source of truth for signatures; this file explains intent, threading and behavio
 
 ESP32-S3-DevKitC-1 **N16R8** (16 MB flash, 8 MB octal PSRAM). All pins in `src/config.h`.
 
+### 2.1 Build variants
+
+Two robots, one code base. `-DTROLL_LITE=1` (environment `esp32s3_lite`) builds the **Lite**
+robot: no chassis. `src/config.h` turns that one define into five feature flags and nothing
+else in the tree looks at `TROLL_LITE`:
+
+| Flag | Full | Lite | What it switches |
+|---|---|---|---|
+| `HAS_WHEELS` | 1 | 0 | `Motors` becomes an inert class, `MotionController::wheelsLocked()` is always true, `Settings::wheelsEnabled` defaults to and is forced false by the settings loader, the chassis pranks (`cat_mug`, `edge_peek`, `sneak`) are not compiled, `dodge` / `phone_vib` take their head-and-ears branch, the panel hides every wheel control, the self-test skips `motors`. |
+| `HAS_CLIFF` | 1 | 0 | `CliffSensors` becomes an inert class (every sensor reads "desk", counts as calibrated); "lifted" comes from the IMU alone (6.13); the self-test skips `cliff`. |
+| `HAS_PAW` `HAS_JAW` `HAS_TAIL` | 1 | 0 | `SRV_PRESENT(ch)`: the motion task never writes the channel, the self-test skips it. Gestures are written once and simply have no paw / jaw / tail to move. |
+
+The pins freed in Lite are listed in `config.h` next to the blocks that use them (GPIO 4, 5, 6,
+15, 16, 17, 18) and stay documented as free in `docs/wiring.md`. `TROLL_VARIANT_NAME`
+("full" / "lite") goes into the `[BOOT]` and `[STATUS]` lines and into `/api/state`.
+
+Lite hardware: ESP32-S3, 128×128 display, MPU6050, buzzer, speaker, 3 touch pads, LD2410C,
+VL53L0X, PCA9685 with 3 servos (head pan, ear L, ear R). The table below is the Full robot.
+
 | Module | Bus / pins | Role |
 |---|---|---|
 | 128×128 TFT (ST7735S; SSD1351 by build flag) | SPI 40/41/42/39/38 | the face |
@@ -91,7 +110,8 @@ server.on("/api/x", HTTP_POST, [](AsyncWebServerRequest* r){ r->send(200); }, nu
 ```
 
 Compile-time switches: `TROLL_PANEL_ST7735` (default) / `TROLL_PANEL_SSD1351`; `TROLL_NATIVE`
-is defined for the host build (core + pranks only).
+is defined for the host build (core + pranks only); `TROLL_LITE` selects the Lite robot (2.1)
+and is read only by `config.h`. The host tests run twice: `native` (Full) and `native_lite`.
 
 ## 4. Threading model
 
@@ -145,7 +165,8 @@ src/
     brain.cpp              layers, states, scheduling, learning, mood, telemetry
     names.cpp              soundName/soundFromName/stateName/expressionName
   pranks/                  PURE C++, one file per prank + registry.cpp, pranks.h (classes and
-                           shared helpers), strings_ru.h (face captions)
+                           shared helpers), strings_ru.h (face captions). cat_mug, edge_peek,
+                           sneak compile only with HAS_WHEELS; registry.cpp lists them under it.
   hal/                     Arduino / ESP-IDF drivers
     event_bus.cpp  imu.cpp touch.cpp cliff.cpp mic.cpp battery.cpp tof.cpp radar.cpp sensors.cpp
     motors.cpp servos.cpp motion.cpp
@@ -162,7 +183,7 @@ test/common/mock_robot.h            recording doubles for every IRobot interface
 test/common/sim_robot.h             simulated body in simulated time (maneuvers, gestures,
                                     sounds, scripted sensors, one trace of every body call)
 test/test_brain/test_brain.cpp      host unit tests (Unity) for the brain, mock IRobot
-test/test_pranks/test_pranks.cpp    host unit tests for the 13 real pranks, simulated body
+test/test_pranks/test_pranks.cpp    host unit tests for the real pranks (17 Full / 14 Lite), simulated body
 tools/gen_sounds.py                 synthesises data/sounds/*.wav (no numpy)
 tools/troll_console.py              sends one console command over USB and prints the answer
 data/sounds/                        wav files (generated, git-ignored)
@@ -243,7 +264,7 @@ Flipped pre-empt every prank.
 | Shake | Dizzy 3 s, then Offended state (grudge +20). |
 | FreeFall | **Immediately** `Scream` (buzzer starts within one tick, wav follows), Scared, motors off, `flash`. |
 | Landed | Dead expression, `SadTrombone` after 1 s, state Dead until any touch or 60 s. Then Dizzy → Neutral. |
-| Lifted | Held: Angry, `Wiggle` maneuver (wheels spin in the air, only with wheels enabled), protest beeps every 2 s for at most 30 s, none in quiet hours. |
+| Lifted | Held: Angry, `Wiggle` maneuver (wheels spin in the air, only with wheels enabled; never in Lite), protest beeps every 2 s for at most 30 s, none in quiet hours. |
 | PutDown | Offended 30–60 s (grudge +10), `LookAway`. |
 | Flipped | `Flail`, panic `Alarm` beeps, Scared. |
 | Upright | Dizzy 2 s, `HeadShake`. |
@@ -266,22 +287,29 @@ owner is gone.
 
 ### 6.7 Pranks (`src/pranks/`), name → behaviour
 
-13 pranks.
+17 pranks on the Full robot, 14 on Lite: `cat_mug`, `edge_peek` and `sneak` need the chassis
+and are compiled only with `HAS_WHEELS`; `dodge` and `phone_vib` branch on `HAS_WHEELS` inside
+one class (their `needsWheels()` returns `HAS_WHEELS`). `gift` belongs to the New Year pack and
+scores 0 unless `Settings::packNewYear` is on.
 
 | name | title (RU) | needs | behaviour |
 |---|---|---|---|
 | `cat_mug` | Кот и кружка | wheels, ToF | `GoToEdge` → `AlignEdgeRight` → `FollowEdge` until ObjectAhead (timeout 25 s → fail, Snort, `Backward`). Then: `LookAtOwner`, Scheming, pause 1–2 s, `PawWindup`, glance again, `PawSwipe`, check ToF: object gone → Evil + `EvilLaugh` + `TailWag`; still there → `Snort`, Offended, `Backward 5`. minToxicity 2, cooldown 40 min, fatigue +25. |
 | `smoke_det` | Датчик дыма | — | One `SmokeDetector` chirp every 60–180 s for 10–25 min, screen Neutral as if nothing happens. Pauses while the owner leans in (radar distance at least 30 cm under the distance they were sitting at when the prank started, or within `OWNER_NEAR_CM` if they started farther than 150 cm or were absent) or a hand is in front of the ToF; resumes 90 s after they sit back. An owner who stays close for 2 min is treated as the new baseline. |
 | `near_rhythm` | Почти ритм | — | `Beep` exactly every 60 s ten times, then skips the 11th; then one more 20–40 s later. |
-| `phone_vib` | Телефон вибрирует | wheels | `Wiggle` for 300–600 ms, 2–3 bursts, expression Innocent. |
+| `phone_vib` | Телефон жужжит | wheels (Full) | 2–3 bursts of 300–600 ms, expression Innocent. Full: `Wiggle`. Lite: head ±0.06 and ears ±0.12 flipping every `PHONE_VIB_JITTER_MS` over a `PHONE_VIB_BUZZ_HZ` buzzer tone of the burst length. |
 | `play_dead` | Мёртвый | ToF | Screen off, servos relaxed, no reactions for up to 8 min. When ToF < `TOF_LEAN_IN_MM` (owner leaning in): `flash`, `Scream`, Evil, `Bite`, then `EvilLaugh`. Touch also triggers it. |
 | `edge_peek` | На краю | wheels | `EdgePeek`: nose over the edge, stare at the owner (LookAtOwner, Suspicious) for 10–20 s, `Backward 4`, Smug. |
 | `stare` | Пялится | — | `LookAtOwner`, Neutral, no blinking for 40–90 s; then `LookAway` + `Sigh`. |
-| `dodge` | Уворачивается | wheels, ToF | Armed for 3–5 min: when ToF < `TOF_HAND_MM` and falling → `Dodge` maneuver, Mocking face, `Raspberry`. Up to 5 dodges. |
+| `dodge` | Уворачивается | ToF, wheels (Full) | Armed for 3–5 min: when ToF < `TOF_HAND_MM` and falling → Mocking face, `Raspberry`, `TailFlick`, and the body gets out of the way: Full `Dodge` maneuver; Lite the head snaps 0.9 away from the owner's side in 120 ms with the ears flat, back in 500 ms. Up to 5 dodges. |
 | `echo` | Эхо | — | Armed for 5 min: each Clap → after 400 ms the same number of `Beep`s; each Loud → `BlaBla`. A clap is a peak above `MIC_CLAP_THRESHOLD` that comes out of a quiet room and is over within 150 ms (a shout crosses the threshold too, but stays loud). Nothing moves and nothing sounds while the claps are counted: the robot's own noise mutes the microphone and would swallow the next clap. |
 | `mimic` | Передразнивает | — | Armed for 5 min: while Talking → `Yap` gesture + `BlaBla`, Mocking face; stops when silent. One episode lasts at most 8 s, at most 8 episodes. While the robot's own voice or jaw runs and 1.2 s after (microphone mute tail + the hold time of the talk detector) a low `talking` flag says nothing about the owner: the face stays, no "they stopped" verdict, no repeat. |
 | `fake_notif` | Уведомление | — | When the owner is present, still and the room is quiet: one `Notification`, Innocent face. Repeat 2–4 times over 10 min. |
 | `sneak` | Переехал | wheels | needsOwner false, only when the owner is **absent** ≥ 2 min: `Wander` 15–40 s with cliff safety, then `TurnToHeading(owner)` and freeze Innocent. cooldown 2 h. |
+| `clock` | Ложная тревога | — | needsOwner within `OWNER_FAR_CM`. Wait 10–60 s (film 1 s), `LookAtOwner` + Scheming 1.2 s, then `showText` of `CLOCK_COUNT_FROM`..0 once per `CLOCK_TICK_MS` with a `Tick` each (the face draws 1–2 digit captions huge, over the eyes), 2.5 s of nothing at zero, caption cleared, Innocent + `EarsUp` 3 s, Neutral. cooldown 30 min. |
+| `whisper` | Шепчет | — | background. Quiet room only (`talking` false, envelope under `MIC_TALK_THRESHOLD`). `setVolume(WHISPER_VOLUME)` for the run; `BlaBla` with the jaw still every 6–15 s (film 1.5 s), `WHISPER_MUMBLES_MIN..MAX` times within 2–5 min. Owner leaning in (ToF < `TOF_LEAN_IN_MM`), any touch or radar under `OWNER_NEAR_CM`/2 → `audio.stop()`, Innocent, `EarsUp` 3.5 s. Volume restored at the end and in `abort()`. cooldown 40 min. |
+| `judge` | Осуждает | — | background. Arms for 3–6 min (film 30 s) and accumulates `talking`; a pause over `JUDGE_SILENCE_RESET_MS` resets the count. At `JUDGE_TALK_MS` (film `JUDGE_TALK_FILM_MS`): `head(ownerSide, 1800)`, Suspicious, `EarsBack`, hold 4–8 s, `Sigh` (not in quiet hours), `LookAway`, Bored, Neutral. cooldown 30 min. |
+| `gift` | Без подарков | New Year pack | score 0 without `cfg.packNewYear`. Pleased + `LookAtOwner`, caption from `IComms::secondsToNewYear()` ("до Нового года N дн." / "N ч." / "сегодня!", none without a valid clock) for `GIFT_CAPTION_MS`; Neutral 20–90 s (film 2 s); `Jingle`, Evil, caption "подарков не будет", `TailWag` 3.5 s; once or twice. cooldown 30 min. |
 | `no_off` | Не выключается | — | Only via FakeButton. Presses within 300 ms of the start are ignored (the press that started it is not counted twice). Sequence: Innocent "ты серьёзно?" (showText), `HeadShake`; second press: screen off, 2 s, screen on Smug + `Hehe`; third press: "fake off" — screen off, relaxed, 40 s later one `Beep` and Evil grin, then Neutral as if nothing happened. |
 
 Every prank: state machine on `Timer`s, `update()` returns false when done, `abort()` restores
@@ -353,6 +381,26 @@ REAR at least 25 mm behind the caster contact point.
 The self-test has one hook past rule 3: `MotionController::testWheels()` turns the wheels for at
 most one second while the robot is lifted. Rules 1, 2 and 4 apply to it as to everything else.
 
+In Lite (`HAS_WHEELS` 0) `wheelsLocked()` is always true: every maneuver is refused, `drive()`
+reaches an inert `Motors`, and `setWheelsEnabled(true)` has no effect.
+
+### 6.13 Lifted without edge sensors (Lite)
+
+The Full robot reads "lifted" from the three cliff sensors (all see void, 6.11). Lite has none,
+so `hal/sensors.cpp` reads it from the IMU alone (`IMU_LIFT_*` in `config.h`):
+
+1. A candidate opens on a jolt: |g| deviates from 1 g by more than `IMU_LIFT_G` while the robot
+   was still within the last 500 ms and the motors are off.
+2. The lift is confirmed when the robot is still not "still" `IMU_LIFT_CONFIRM_MS` later, or
+   tilts past `IMU_LIFT_TILT_DEG` in pitch or roll meanwhile (a hand is never level).
+3. A candidate that is still again for `IMU_LIFT_CANCEL_MS` was a knock on the desk: dropped.
+4. Put down: resting upright (`still` and az > 0.7) for `IMU_LIFT_PUTDOWN_MS`.
+
+Known limits, documented for the owner: a robot carried perfectly level and smoothly reads as
+standing; a robot held still in the air reads as put down after 0.8 s (the Full robot's edge
+sensors would keep saying "lifted"). `SensorSnapshot::cliff[]` stays false in Lite,
+`cliffFault()` is always false, `Ev::Cliff*` never fire.
+
 ### 6.12 Pause (`CmdId::Pause`)
 
 `arg = 1` pauses the brain, `arg = 0` resumes it. Pausing aborts the running prank (its
@@ -387,8 +435,12 @@ Single embedded HTML page (Russian UI, dark, mobile-first, no frameworks, plain 
 JSON API, refresh every second). Sections: состояние (state, mood bars, current/next prank),
 проказы (list with learned bar, runs, «Запустить» buttons, «Стоп»), режим съёмки (buttons for
 every Expression, Gesture, Sound, Maneuver with param; drive pad), датчики (live snapshot),
-настройки (toxicity, quiet hours, sound, wheels, Wi-Fi, hostname, timezone, calibrate
-cliff/touch, reset heading, reset learning, reboot), обновление (firmware / filesystem upload).
+настройки (toxicity, quiet hours, sound, wheels, the New Year pack toggle, Wi-Fi, hostname,
+timezone, calibrate cliff/touch, reset heading, reset learning, reboot), обновление (firmware /
+filesystem upload). The header shows the build variant (Lite / Full) from `/api/state`
+`variant`; with `lite` the page hides every wheel control (`body.lite .wheels`): the wheels
+checkbox, maneuvers, drive pad, cliff thresholds and calibration, the motor test and the cliff
+sensor rows. `packNewYear` is a stored setting; `main.cpp` mirrors it into `Face::setHat()`.
 The датчики tab also holds the самопроверка block: buttons for "everything", "motors", "one
 module" and the table of results with Russian hints.
 
@@ -422,7 +474,7 @@ using `log_i/log_w/log_e`.
 
 | Tag | Source | Content |
 |---|---|---|
-| `[BOOT]` | `main.cpp`, end of `setup()` | fw version, reset reason, wake cause; modules found; heap, PSRAM, flash; settings without secrets; network. The radar verdict follows 3.5 s later from the console task. |
+| `[BOOT]` | `main.cpp`, end of `setup()` | fw version, build variant (`variant=full|lite`), reset reason, wake cause; modules found; heap, PSRAM, flash; settings without secrets; network. The radar verdict follows 3.5 s later from the console task. |
 | `[EV]` | brain | `[EV] t=<ms> <EventName> arg=<n>` for every event the brain receives, `Tick1s` excepted; also while paused. Off after boot, `events on` switches it (the filter sits in `Diag::brainSink`). |
 | `[BRAIN]` | brain | `state A -> B`; `prank start <name> forced=<0|1>`; `prank end <name> aborted=<0|1> reacted=<0|1> learned=<x>` (values at that moment); `learn <name> reacted=<0|1> learned=<x> runs=<n>` when the reaction window closes; `next prank in <s> s`; `prank refused <name> reason=unknown|paused|wheels_off|not_on_desk`; `paused`; `resumed`. |
 | `[MOOD]` | brain, console | `bored=.. grudge=.. bold=.. fatigue=..` once a minute and on `mood`. |
@@ -464,7 +516,8 @@ guard.
 ```
 
 PASS / FAIL: the firmware judged by itself. CHECK: a person has to look, listen or touch.
-SKIP: the module is absent or the test does not apply. Modules, in this order: `board`, `fs`,
+SKIP: the module is absent or the test does not apply; in Lite `cliff` and `motors` answer
+`SKIP reason=lite` and `servos` swings only the channels `SRV_PRESENT()` admits. Modules, in this order: `board`, `fs`,
 `power`, `i2c`, `imu`, `tof`, `cliff`, `touch`, `mic`, `radar`, `display`, `buzzer`, `speaker`,
 `servos`, `motors`, `wifi`. `selftest` without arguments runs all of them except `motors`.
 

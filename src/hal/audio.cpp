@@ -68,6 +68,11 @@ const ToneStep kBlaBla[]        = {{700, 80}, {0, 20}, {900, 80}, {0, 20}, {700,
                                    {900, 80}, {0, 20}, {700, 80}, {0, 20}, {900, 80}};
 const ToneStep kMeow[]          = {{1200, 80}, {1350, 80}, {1500, 80}, {1600, 120},
                                    {1450, 80}, {1300, 80}, {1150, 80}, {1000, 140}};
+// "Jingle bells, jingle bells, jingle all the way": E E E, E E E, E G C D E.
+const ToneStep kJingle[]        = {{1319, 150}, {0, 50}, {1319, 150}, {0, 50}, {1319, 300}, {0, 100},
+                                   {1319, 150}, {0, 50}, {1319, 150}, {0, 50}, {1319, 300}, {0, 100},
+                                   {1319, 150}, {0, 50}, {1568, 150}, {0, 50}, {1047, 200}, {0, 50},
+                                   {1175, 100}, {0, 50}, {1319, 500}};
 
 struct Pattern {
   const ToneStep* steps;
@@ -99,6 +104,7 @@ const Pattern kPatterns[] = {
   TROLL_PAT(kStatic),           // Static
   TROLL_PAT(kBlaBla),           // BlaBla
   TROLL_PAT(kMeow),             // Meow
+  TROLL_PAT(kJingle),           // Jingle
 };
 #undef TROLL_PAT
 
@@ -108,6 +114,7 @@ static_assert(sizeof(kAlarm) / sizeof(kAlarm[0]) <= kMaxSteps, "Alarm pattern to
 static_assert(sizeof(kGrowl) / sizeof(kGrowl[0]) <= kMaxSteps, "Growl pattern too long");
 static_assert(sizeof(kFart) / sizeof(kFart[0]) <= kMaxSteps, "Fart pattern too long");
 static_assert(sizeof(kStatic) / sizeof(kStatic[0]) <= kMaxSteps, "Static pattern too long");
+static_assert(sizeof(kJingle) / sizeof(kJingle[0]) <= kMaxSteps, "Jingle pattern too long");
 static_assert(sizeof(kPurr) / sizeof(kPurr[0]) <= kMaxSteps, "Purr pattern too long");
 
 }  // namespace
