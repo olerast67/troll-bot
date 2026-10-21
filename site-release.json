@@ -1,0 +1,42 @@
+{
+  "$schema": "file:///D:/olerast_com/docs/site-release.schema.json",
+  "schemaVersion": 1,
+  "id": "troll-bot",
+  "kind": "testproject",
+  "name": { "ru": "Troll Bot", "en": "Troll Bot" },
+  "status": "code",
+  "updated": "2026-10-21",
+  "version": "0.1.0",
+  "build": "21.10.2026 · 45e361e",
+  "summary": {
+    "ru": "Настольный робот на ESP32-S3, который досаждает хозяину: сталкивает вещи со стола, пищит в случайное время, притворяется мёртвым и не даёт себя выключить. Прошивка написана, робот собирается.",
+    "en": "A desk robot on ESP32-S3 that annoys its owner: pushes things off the desk, beeps at random, plays dead and refuses to switch off. The firmware is written, the robot is being built."
+  },
+  "whatsNew": {
+    "ru": [
+      "Две версии прошивки: Lite без колёс и Full с колёсами и лапой.",
+      "17 проказ, у Lite 14. Новые: обратный отсчёт до нуля, шёпот в тишине, осуждающий взгляд, новогодний пак с колпаком.",
+      "Самопроверка модулей и консоль по USB.",
+      "195 тестов на компьютере для обеих версий.",
+      "На железе прошивка ещё не запускалась."
+    ],
+    "en": [
+      "Two firmware builds: Lite without wheels and Full with wheels and a paw.",
+      "17 pranks, 14 in Lite. New: a countdown to zero, whispering in silence, a judging stare, a New Year pack with a hat.",
+      "Module self-test and a USB console.",
+      "195 host tests for both builds.",
+      "The firmware has not run on hardware yet."
+    ]
+  },
+  "checks": {
+    "ru": [
+      "Сборка обеих версий: pio run -e esp32s3_lite и -e esp32s3_full.",
+      "Тесты на компьютере: pio test -e native -e native_lite.",
+      "Самопроверка на плате командой selftest в мониторе порта.",
+      "Морда на экране 128x128: смещение картинки и цвета."
+    ]
+  },
+  "platform": { "ru": "ESP32-S3 N16R8, PlatformIO" },
+  "note": { "ru": "Код готов, ждёт сборки робота" },
+  "media": { "icon": "docs/images/icon-512.png" }
+}
