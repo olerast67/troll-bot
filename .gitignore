@@ -4,3 +4,4 @@
 __pycache__/
 data/sounds/*.wav
 !data/sounds/.keep
+media/
